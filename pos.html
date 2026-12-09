@@ -120,6 +120,11 @@ button{font-family:inherit;cursor:pointer}
 .st-n{font-size:0.76rem;font-weight:800;color:var(--pink-dark);margin-left:4px}
 .cust-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
 .cust-actions:empty{display:none}
+.eb-bar{margin:8px 14px 0;padding:9px 12px;border-radius:var(--rs);background:#FFF6E5;border:1px solid #F5D9A8;display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:0.84rem}
+.eb-bar span{color:var(--muted);font-weight:600}
+.eb-bar .eb-hint{font-size:0.74rem;text-align:right;max-width:55%}
+.eb-bar.ok{background:#E8F6EE;border-color:#BFE3CC;color:var(--green-dark);font-weight:700}
+.eb-bar.done,.eb-bar.idle{background:var(--cream);border-color:var(--border);color:var(--muted);font-weight:600;font-size:0.78rem}
 .rw-row{display:flex;justify-content:space-between;align-items:center;font-size:0.86rem;color:var(--green-dark);font-weight:700;padding:3px 0}
 .chips{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
 .chip-f{border:2px solid var(--border);background:#fff;border-radius:999px;padding:7px 13px;font-weight:700;font-size:0.8rem;color:var(--text)}
@@ -397,7 +402,7 @@ function priceFor(cat){return cat==='daifuku'?+settings.daifuku_price||0:cat==='
 function tilesFor(cat){
   const q=search.trim().toLowerCase();
   let list;
-  if(cat==='lain'||cat.startsWith('lain:')){const c=cat.split(':')[1];list=menu.lain.filter(i=>!c||(LAIN_CATS[i.category]?i.category:'lain')===c).map(i=>({key:'lain|'+i.id,name:i.name,price:i.price,cat:'lain',sub:LAIN_CATS[i.category]||'Other'}));}
+  if(cat==='lain'||cat.startsWith('lain:')){const c=cat.split(':')[1];list=menu.lain.filter(i=>!c||(LAIN_CATS[i.category]?i.category:'lain')===c).map(i=>({key:'lain|'+i.id,name:i.name,price:i.price,cat:'lain',sub:LAIN_CATS[i.category]||'Other',lc:LAIN_CATS[i.category]?i.category:'lain'}));}
   else list=menu[cat].map(n=>({key:cat+'|'+n,name:n,price:priceFor(cat),cat}));
   return q?list.filter(t=>t.name.toLowerCase().includes(q)):list;
 }
@@ -418,6 +423,7 @@ function renderSell(){
     <button class="cart-toggle" onclick="$('cartPane').classList.toggle('open')"><span></span></button>
     <div class="cart-head"><h3 id="cartTitle" onclick="$('cartPane').classList.toggle('open')">Cart</h3><div style="display:flex;gap:10px;align-items:center"><button class="link-btn" onclick="clearCart()">Clear</button><button class="mini-pay" id="miniPay" onclick="openPay()" disabled>PAY</button></div></div>
     <div class="cust-bar" id="custBar"></div>
+    <div id="ebBar"></div>
     <div class="cart-list" id="cartList"></div>
     <div class="cart-foot" id="cartFoot"></div>
   </div>`;
@@ -444,7 +450,7 @@ function findTile(key){const [cat]=key.split('|');return tilesFor(cat).find(t=>t
 function addItem(key){
   if(stockTracking()&&!key.startsWith('lain|')&&stockLeft(key)<=0){toast('⚠️ '+(key.startsWith('bites|')?'Bites Plain':key.split('|')[1])+' is out of stock in the system','error');}
   const ex=cart.find(c=>c.key===key);
-  if(ex)ex.qty++;else{const t=findTile(key);if(!t)return;cart.push({key:t.key,name:t.name,cat:t.cat,sub:t.sub,price:t.price,qty:1});}
+  if(ex)ex.qty++;else{const t=findTile(key);if(!t)return;cart.push({key:t.key,name:t.name,cat:t.cat,sub:t.sub,lc:t.lc,price:t.price,qty:1});}
   if(navigator.vibrate)navigator.vibrate(12);
   drawGrid();drawCart();
 }
@@ -453,8 +459,8 @@ function clearCart(){if(!cart.length&&!cust)return;if(!confirm('Clear the cart?'
 function cartTotals(){const subtotal=r2(cart.reduce((a,c)=>a+c.price*c.qty,0));const reward=r2(rewards.reduce((a,r)=>a+r.amount,0));const disc=Math.min(r2(discount),Math.max(0,r2(subtotal-reward)));return{subtotal,discount:disc,reward,total:r2(Math.max(0,subtotal-disc-reward)),count:cart.reduce((a,c)=>a+c.qty,0)};}
 function drawCart(){
   const l=$('cartList');if(!l)return;
-  while(rewards.length>daifukuInCart())rewards.pop(); // a free Daifuku needs a Daifuku in the cart
-  drawCustBar();
+  pruneRewards(); // each free item must still be in the cart
+  drawCustBar();drawEbBar();
   const T=cartTotals();
   $('cartTitle').textContent=T.count?`Cart (${T.count})`:'Cart';
   const mp=$('miniPay');if(mp){mp.disabled=!cart.length;mp.textContent=cart.length?'PAY '+rm(T.total):'PAY';}
@@ -542,9 +548,10 @@ async function confirmPay(){
     cash_received:rec,change_given:pay.method==='cash'?r2(rec-T.total):(pay.method==='split'?0:null),
     staff_id:String(user.id),staff_name:user.name,voided:false
   };
+  if(rewards.length)sale.rewards=rewardsForSale();
   if(cust)attachCustToSale(sale);
   queueSale(sale);
-  if(sale.sale_date===stock.date){sale.items.forEach(i=>{soldToday[i.key]=(soldToday[i.key]||0)+i.qty;});lsSet('mm_pos_stock_cache',{stock,soldToday});}
+  if(sale.sale_date===stock.date){sale.items.forEach(i=>{soldToday[i.key]=(soldToday[i.key]||0)+i.qty;});ebGivenToday+=(sale.rewards||[]).filter(r=>r.type==='earlybird').length;lsSet('mm_pos_stock_cache',{stock,soldToday,ebGivenToday});}
   lastSale=sale;
   cart=[];discount=0;cust=null;rewards=[];
   drawGrid();drawCart();
@@ -626,11 +633,11 @@ async function loadStock(){
     const [{data,error},{list}]=await Promise.all([sb.from('mm_pos_stock_days').select('*').eq('stock_date',d).maybeSingle(),fetchSales(d,d)]);
     if(error)throw error;
     stock={date:d,row:data||null,receipts:(data&&data.receipts)||[]};
-    soldToday=soldMap(list);
-    lsSet('mm_pos_stock_cache',{stock,soldToday});
+    soldToday=soldMap(list);ebGivenToday=countEarlyBird(list);
+    lsSet('mm_pos_stock_cache',{stock,soldToday,ebGivenToday});
   }catch(e){
     const c=lsGet('mm_pos_stock_cache',null);
-    if(c&&c.stock&&c.stock.date===d){stock=c.stock;soldToday=c.soldToday||{};}
+    if(c&&c.stock&&c.stock.date===d){stock=c.stock;soldToday=c.soldToday||{};ebGivenToday=c.ebGivenToday||0;}
     else{stock={date:d,row:null,receipts:[]};}
   }
 }
@@ -768,7 +775,8 @@ async function renderClose(){
   ${R.splitCount?`<p class="note">Includes ${R.splitCount} Cash + QR split payment(s), counted in each line above.</p>`:''}
   ${Object.keys(R.byWallet).length?`<p class="note">${Object.entries(R.byWallet).map(([w,v])=>esc(w)+': '+rm(v)).join(' · ')}</p>`:''}
   ${R.discount>0?`<div class="line"><span>Discounts given</span><b>${rm(R.discount)}</b></div>`:''}
-  ${R.rewardCount?`<div class="line"><span>Free Daifuku rewards</span><b>${R.rewardCount} · ${rm(R.rewardAmt)}</b></div>`:''}
+  ${R.rewardCount?`<div class="line"><span>Rewards & freebies</span><b>${R.rewardCount} · ${rm(R.rewardAmt)}</b></div>`:''}
+  ${R.eb?`<p class="note">🐦 Early bird: ${Object.entries(R.eb).map(([k,v])=>esc(k)+' × '+v).join(' · ')}</p>`:''}
   ${R.custSales?`<div class="line"><span>Sales with a member</span><b>${R.custSales} of ${R.count} (${R.custSet.size} customer${R.custSet.size>1?'s':''})</b></div>`:''}
   ${R.voidCount?`<div class="line"><span>Voided</span><b>${R.voidCount} (${rm(R.voidAmt)})</b></div>`:''}
   </div>
@@ -820,7 +828,7 @@ function summarize(list){
     if(s._pending)R.pending++;
     if(s.voided){R.voidCount++;R.voidAmt+=+s.total||0;(R.voids=R.voids||[]).push(s);return;}
     R.count++;R.total+=+s.total||0;R.discount+=+s.discount||0;
-    (s.rewards||[]).forEach(r=>{R.rewardAmt=(R.rewardAmt||0)+(+r.amount||0);R.rewardCount=(R.rewardCount||0)+1;});
+    (s.rewards||[]).forEach(r=>{R.rewardAmt=(R.rewardAmt||0)+(+r.amount||0);R.rewardCount=(R.rewardCount||0)+1;if(r.type==='earlybird'){const k=r.cat==='daifuku'?'Daifuku':r.cat==='bites'?'Mochi Bites':(r.item||'Freebie');(R.eb=R.eb||{})[k]=(R.eb[k]||0)+1;}});
     if(s.customer_id){R.custSales=(R.custSales||0)+1;(R.custSet=R.custSet||new Set()).add(s.customer_id);}
     Object.entries(payParts(s)).forEach(([k,v])=>{R.byPay[k]=(R.byPay[k]||0)+v;});if(s.payment_method==='split')R.splitCount=(R.splitCount||0)+1;
     if(s.payment_method==='ewallet'&&s.payment_detail)R.byWallet[s.payment_detail]=(R.byWallet[s.payment_detail]||0)+(+s.total||0);
@@ -889,6 +897,8 @@ async function renderSettings(){
       <div style="flex:0"><button class="btn outline" onclick="openDrawer()" style="white-space:nowrap">Test Open Drawer</button></div></div>
       <p class="note">If the drawer doesn't pop open, switch the pin and test again.</p>`:''}</div>`:''}
   </div></div>
+
+  ${earlyBirdSettingsHtml()}
 
   <div class="card"><div class="card-title">Loyalty Stamp Card</div>
     <div class="row"><div class="fg"><label class="label">Stamps for 1 free Daifuku</label><input class="input" id="ly_need" type="number" min="1" value="${loyaltyCfg().need}"></div>
@@ -1008,7 +1018,7 @@ function receiptLines(s){
   L.push({t:dash()});
   L.push({t:padLR('Subtotal',(+s.subtotal).toFixed(2))});
   if(+s.discount>0)L.push({t:padLR('Discount','-'+(+s.discount).toFixed(2))});
-  (s.rewards||[]).forEach(r=>L.push({t:padLR(r.type==='birthday'?'Birthday reward':'Stamp reward','-'+(+r.amount).toFixed(2))}));
+  (s.rewards||[]).forEach(r=>L.push({t:padLR(r.type==='birthday'?'Birthday reward':r.type==='earlybird'?'Early bird gift':'Stamp reward','-'+(+r.amount).toFixed(2))}));
   L.push({t:padLR('TOTAL','RM '+(+s.total).toFixed(2),Math.floor(W()/2)),big:1,b:1});
   L.push({t:padLR('Payment',s.payment_method==='duitnow'?'QR':(PAY_LABELS[s.payment_method]||s.payment_method)+(s.payment_detail?' ('+s.payment_detail+')':''))});
   if(s.payment_method==='split'){const P=payParts(s);L.push({t:padLR('  Cash',P.cash.toFixed(2))});L.push({t:padLR('  QR',P.duitnow.toFixed(2))});}
@@ -1159,7 +1169,7 @@ function custStamps(c){return Math.max(0,(c.stamps||0)+custPendingStamps(c.id));
 function bdayThisMonth(c){return !!c.birth_month&&+c.birth_month===new Date().getMonth()+1;}
 function bdayAvailable(c){const y=new Date().getFullYear();const pend=custQueue().some(q=>q.customer_id===c.id&&q.birthday_year===y);return loyaltyCfg().bday&&bdayThisMonth(c)&&+c.birthday_claimed_year!==y&&!pend;}
 function daifukuInCart(){return cart.filter(c=>c.cat==='daifuku').reduce((a,c)=>a+c.qty,0);}
-function stampsEarned(items,rw){const L=loyaltyCfg();const d=items.filter(i=>i.cat==='daifuku').reduce((a,i)=>a+i.qty,0)-(rw||[]).length;const b=items.filter(i=>i.cat==='bites').reduce((a,i)=>a+i.qty,0);return Math.max(0,d)*L.perD+b*L.perB;}
+function stampsEarned(items,rw){const L=loyaltyCfg();const d=items.filter(i=>i.cat==='daifuku').reduce((a,i)=>a+i.qty,0)-(rw||[]).filter(r=>!r.cat||r.cat==='daifuku').length;const b=items.filter(i=>i.cat==='bites').reduce((a,i)=>a+i.qty,0);return Math.max(0,d)*L.perD+b*L.perB;}
 
 function drawCustBar(){
   const el=$('custBar');if(!el)return;
@@ -1173,11 +1183,11 @@ function drawCustBar(){
 function detachCustomer(){cust=null;rewards=[];drawCart();}
 function addReward(type){
   if(!cust||rewards.some(r=>r.type===type))return;
-  if(daifukuInCart()<=rewards.length)return toast('Add the Daifuku the customer wants for free to the cart first','error');
+  if(daifukuInCart()<=rewards.filter(r=>r.cat==='daifuku').length)return toast('Add the Daifuku the customer wants for free to the cart first','error');
   const L=loyaltyCfg();
   if(type==='stamp'&&custStamps(cust)<L.need)return toast('Not enough stamps yet','error');
   if(type==='birthday'&&!bdayAvailable(cust))return toast('Birthday reward not available','error');
-  rewards.push({type,amount:r2(+settings.daifuku_price||0),label:type==='stamp'?'Free Daifuku (stamp card)':'Free Daifuku (birthday)',stamps:type==='stamp'?L.need:0});
+  rewards.push({type,cat:'daifuku',amount:r2(+settings.daifuku_price||0),label:type==='stamp'?'Free Daifuku (stamp card)':'Free Daifuku (birthday)',stamps:type==='stamp'?L.need:0});
   drawCart();
 }
 function removeReward(i){rewards.splice(i,1);drawCart();}
@@ -1239,7 +1249,7 @@ function attachCustToSale(sale){
   const before=custStamps(cust);
   sale.customer_id=cust.id;sale.customer_name=cust.name||'';sale.customer_phone=cust.phone||'';
   sale.stamps_earned=earned;sale.stamps_balance=Math.max(0,before-used+earned);
-  sale.rewards=rewards.map(r=>({type:r.type,amount:r.amount,stamps:r.stamps}));
+  sale.rewards=rewardsForSale();
   const q=custQueue();
   q.push({op:uid(),customer_id:cust.id,d_stamps:earned-used,d_visits:1,d_spent:sale.total,last_visit:sale.created_at,birthday_year:rewards.some(r=>r.type==='birthday')?new Date().getFullYear():null});
   lsSet('mm_pos_cust_queue',q);
@@ -1607,6 +1617,92 @@ async function manualOpenDrawer(){
   const {error}=await sb.from('mm_pos_drawer_log').insert({log_date:dateStr(now),opened_at:now.toISOString(),staff_name:user.name,reason:reason.trim()});
   if(error)console.warn('drawer log',error);
   toast('Drawer opened · logged','success');
+}
+
+
+// ===================== EARLY BIRD FREEBIES =====================
+// First N customers each day get a free item, in tiers (e.g. 1-5 Cheese Coin, 6-10 a drink, 11-20 a Daifuku).
+// The count is the number of early-bird gifts recorded in today's (non-voided) sales.
+let ebGivenToday=0;
+function countEarlyBird(list){return (list||[]).filter(s=>!s.voided).reduce((a,s)=>a+(s.rewards||[]).filter(r=>r.type==='earlybird').length,0);}
+function rewardsForSale(){return rewards.map(r=>({type:r.type,amount:r.amount,stamps:r.stamps||0,cat:r.cat||null,item:r.item||null,label:r.label||null}));}
+function pruneRewards(){
+  const qty={};cart.forEach(c=>qty[c.key]=(qty[c.key]||0)+c.qty);const used={};
+  rewards=rewards.filter(r=>{if(!r.key)return true;used[r.key]=(used[r.key]||0)+1;return used[r.key]<=(qty[r.key]||0);});
+  let freeD=daifukuInCart()-rewards.filter(r=>r.key&&r.cat==='daifuku').length;
+  rewards=rewards.filter(r=>{if(r.key)return true;if(freeD>0){freeD--;return true;}return false;});
+}
+function ebDefault(){
+  const today=dateStr(),t=new Date();t.setDate(t.getDate()+1);
+  const coin=menu.lain.find(i=>/cheese\s*coin/i.test(i.name));
+  return {on:true,from:today,to:dateStr(t),tiers:[{n:5,reward:coin?'item:'+coin.id:'cat:snack'},{n:5,reward:'cat:minuman'},{n:10,reward:'cat:daifuku'}],offset:{date:today,n:0}};
+}
+function ebCfg(){const c=settings.earlybird;return c&&typeof c==='object'&&Array.isArray(c.tiers)?c:null;}
+function ebActive(){const c=ebCfg();if(!c||!c.on)return false;const d=dateStr();return (!c.from||d>=c.from)&&(!c.to||d<=c.to);}
+function ebTotal(c){return (c.tiers||[]).reduce((a,t)=>a+(+t.n||0),0);}
+function ebOffset(c){return c.offset&&c.offset.date===dateStr()?(+c.offset.n||0):0;}
+function ebRewardLabel(r){
+  if(!r)return '';if(r.startsWith('item:')){const it=menu.lain.find(i=>String(i.id)===r.slice(5));return it?it.name:'(item removed)';}
+  const k=r.slice(4);return k==='daifuku'?'1 Daifuku':k==='bites'?'Mochi Bites':('a '+(LAIN_CATS[k]||'item').replace(/s$/,'').toLowerCase());
+}
+function ebRewardOptions(sel){
+  const opts=[['cat:daifuku','Any Daifuku (1 pc)'],['cat:bites','Any Mochi Bites'],...Object.entries(LAIN_CATS).map(([k,v])=>['cat:'+k,'Any '+v.replace(/s$/,'')]),...menu.lain.map(i=>['item:'+i.id,i.name+' ('+rm(i.price)+')'])];
+  return opts.map(([v,l])=>`<option value="${esc(v)}" ${v===sel?'selected':''}>${esc(l)}</option>`).join('');
+}
+function ebCurrent(){
+  const c=ebCfg();if(!c)return null;const k=ebGivenToday+ebOffset(c)+1,total=ebTotal(c);
+  if(k>total)return {done:true,total};
+  let acc=0;for(const t of c.tiers){acc+=(+t.n||0);if(k<=acc)return {k,total,tier:t,label:ebRewardLabel(t.reward)};}
+  return {done:true,total};
+}
+function ebEligibleLine(reward){
+  const lines=cart.filter(c=>{
+    if(reward.startsWith('item:'))return c.key==='lain|'+reward.slice(5);
+    const k=reward.slice(4);if(k==='daifuku'||k==='bites')return c.cat===k;
+    return c.cat==='lain'&&(c.lc||'lain')===k;
+  });
+  const qtyUsed=l=>rewards.filter(r=>r.key===l.key).length+(l.cat==='daifuku'?rewards.filter(r=>!r.key&&r.cat==='daifuku').length:0);
+  return lines.reverse().find(l=>l.qty>qtyUsed(l))||null;
+}
+function drawEbBar(){
+  const el=$('ebBar');if(!el)return;
+  if(!ebActive()||!cart.length&&!rewards.some(r=>r.type==='earlybird')){el.innerHTML=ebActive()?ebStatusLine():'';return;}
+  const cur=ebCurrent();if(!cur){el.innerHTML='';return;}
+  if(cur.done){el.innerHTML=`<div class="eb-bar done">🐦 Early bird: all ${cur.total} freebies given today</div>`;return;}
+  if(rewards.some(r=>r.type==='earlybird')){el.innerHTML=`<div class="eb-bar ok">🐦 Early bird #${cur.k} of ${cur.total} applied ✓</div>`;return;}
+  const line=ebEligibleLine(cur.tier.reward);
+  el.innerHTML=`<div class="eb-bar"><div><b>🐦 Early bird #${cur.k} of ${cur.total}</b><br><span>Free ${esc(cur.label)}</span></div>${line?`<button class="btn sm green" onclick="applyEarlyBird()">Apply free</button>`:`<span class="eb-hint">Add ${esc(cur.label)} to the cart, then tap Apply</span>`}</div>`;
+}
+function ebStatusLine(){const cur=ebCurrent();if(!cur)return '';return cur.done?`<div class="eb-bar done">🐦 Early bird: all ${cur.total} freebies given today</div>`:`<div class="eb-bar idle">🐦 Next customer is early bird #${cur.k} of ${cur.total} — free ${esc(cur.label)}</div>`;}
+function applyEarlyBird(){
+  const cur=ebCurrent();if(!cur||cur.done||rewards.some(r=>r.type==='earlybird'))return;
+  const line=ebEligibleLine(cur.tier.reward);if(!line)return toast('Add '+cur.label+' to the cart first','error');
+  rewards.push({type:'earlybird',key:line.key,cat:line.cat,item:line.name,amount:r2(line.price),label:'Early bird #'+cur.k+': free '+line.name,stamps:0});
+  drawCart();
+}
+function earlyBirdSettingsHtml(){
+  const c=ebCfg()||ebDefault(),saved=!!ebCfg();const cur=saved?ebCurrent():null;
+  return `<div class="card"><div class="card-title">🐦 Early Bird Freebies ${saved&&ebActive()?'<span class="pill ok">Running today</span>':''}</div>
+  <label class="switch"><span>Promo on</span><input type="checkbox" id="eb_on" ${c.on?'checked':''}></label>
+  <div class="row"><div class="fg"><label class="label">From</label><input class="input" type="date" id="eb_from" value="${esc(c.from||'')}"></div><div class="fg"><label class="label">To</label><input class="input" type="date" id="eb_to" value="${esc(c.to||'')}"></div></div>
+  <label class="label">Tiers — in order, counted per day</label>
+  <div id="ebTiers">${(c.tiers||[]).map((t,i)=>ebTierRow(t,i)).join('')}</div>
+  <button class="btn sm outline" onclick="addEbTier()">+ Add tier</button>
+  <div class="fg" style="margin-top:12px"><label class="label">Already given today before using the POS (optional)</label><input class="input" type="number" min="0" id="eb_offset" value="${ebOffset(c)||''}" placeholder="0"></div>
+  ${cur?`<p class="note">Today: ${ebGivenToday+ebOffset(c)} of ${ebTotal(c)} given${cur.done?' — finished':' · next: #'+cur.k+' free '+esc(cur.label)}.</p>`:''}
+  <p class="note">The POS counts each sale that uses an early-bird gift. Staff add the free item to the cart and tap “Apply free”. Voiding the sale gives the slot back.</p>
+  <div class="btn-row"><button class="btn" onclick="saveEarlyBird()">Save Early Bird</button></div></div>`;
+}
+function ebTierRow(t,i){return `<div class="row eb-tier" style="align-items:flex-end;margin-bottom:8px"><div class="fg" style="max-width:120px;min-width:90px;margin:0"><label class="label">Next … customers</label><input class="input eb-n" type="number" min="1" value="${+t.n||''}"></div><div class="fg" style="margin:0"><label class="label">Get free</label><select class="select eb-r">${ebRewardOptions(t.reward)}</select></div><div style="flex:0"><button class="btn sm outline" onclick="this.closest('.eb-tier').remove()" title="Remove tier">✕</button></div></div>`;}
+function addEbTier(){const el=$('ebTiers');if(el)el.insertAdjacentHTML('beforeend',ebTierRow({n:5,reward:'cat:daifuku'},el.children.length));}
+async function saveEarlyBird(){
+  const tiers=[...document.querySelectorAll('.eb-tier')].map(r=>({n:Math.max(0,parseInt(r.querySelector('.eb-n').value)||0),reward:r.querySelector('.eb-r').value})).filter(t=>t.n>0);
+  if(!tiers.length)return toast('Add at least one tier','error');
+  const from=$('eb_from').value,to=$('eb_to').value;if(from&&to&&to<from)return toast('“To” date is before “From”','error');
+  const value={on:$('eb_on').checked,from,to,tiers,offset:{date:dateStr(),n:Math.max(0,parseInt($('eb_offset').value)||0)}};
+  const {error}=await sb.from('mm_pos_settings').upsert({key:'earlybird',value,updated_at:new Date().toISOString()},{onConflict:'key'});
+  if(error)return toast('Failed: '+error.message,'error');
+  settings.earlybird=value;lsSet('mm_pos_menu_cache',{menu,settings});toast('Early bird saved ✓','success');renderSettings();
 }
 
 // ===================== KIOSK EXTRAS =====================
