@@ -277,7 +277,7 @@ const PAY_KEYS=['cash','duitnow'];
 // split sale: cash part + QR part (QR part = total - cash_received)
 function payParts(s){const t=+s.total||0;if(s.payment_method==='split'){const c=r2(s.cash_received||0);return{cash:c,duitnow:r2(t-c)};}return{[s.payment_method]:t};}
 const WALLETS=['Touch \'n Go','GrabPay','ShopeePay','Boost','Other'];
-const LAIN_CATS={minuman:'Drinks',lain:'Other'};
+const LAIN_CATS={minuman:'Drinks',snack:'Snacks',food:'Food',lain:'Other'};
 const DEFAULT_SETTINGS={shop_name:'Mika Mochi',shop_address:'',shop_phone:'',receipt_footer:'Thank you! See you again :)',daifuku_price:5,bites_price:15,duitnow_qr:'',paper:58,pos_booth_id:'',pos_staff:[]};
 // Same default Bites list as Internal App (used when mm_flavours has no bites rows)
 const FALLBACK_BITES=['Red Velvet','Tiramisu','Strawberry','Sea Salt','Matcha','Strawberry Matcha','Chocolate Strawberry','Chocolate'];
@@ -397,19 +397,20 @@ function priceFor(cat){return cat==='daifuku'?+settings.daifuku_price||0:cat==='
 function tilesFor(cat){
   const q=search.trim().toLowerCase();
   let list;
-  if(cat==='lain')list=menu.lain.map(i=>({key:'lain|'+i.id,name:i.name,price:i.price,cat:'lain'}));
+  if(cat==='lain'||cat.startsWith('lain:')){const c=cat.split(':')[1];list=menu.lain.filter(i=>!c||(LAIN_CATS[i.category]?i.category:'lain')===c).map(i=>({key:'lain|'+i.id,name:i.name,price:i.price,cat:'lain',sub:LAIN_CATS[i.category]||'Other'}));}
   else list=menu[cat].map(n=>({key:cat+'|'+n,name:n,price:priceFor(cat),cat}));
   return q?list.filter(t=>t.name.toLowerCase().includes(q)):list;
 }
 function renderSell(){
+  normCat();
   if(user&&stock.date&&stock.date!==dateStr())loadStock().then(drawGrid);
   $('view').innerHTML=`
   <div class="menu-pane">
     <div class="cat-row">
       <button class="cat-btn ${curCat==='daifuku'?'active':''}" onclick="setCat('daifuku')">Daifuku</button>
       <button class="cat-btn ${curCat==='bites'?'active':''}" onclick="setCat('bites')">Mochi Bites</button>
-      <button class="cat-btn ${curCat==='lain'?'active':''}" onclick="setCat('lain')">Drinks & Other</button>
-      <input class="search" id="searchBox" placeholder="Search flavour..." value="${esc(search)}" oninput="search=this.value;drawGrid()">
+      ${lainCatButtons()}
+      <input class="search" id="searchBox" placeholder="Search..." value="${esc(search)}" oninput="search=this.value;drawGrid()">
     </div>
     <div class="grid" id="grid"></div>
   </div>
@@ -423,10 +424,18 @@ function renderSell(){
   drawGrid();drawCart();
 }
 function setCat(c){curCat=c;search='';renderSell();}
+// one tab per item category that has active items (Drinks, Snacks, Food, Other)
+function usedLainCats(){return Object.keys(LAIN_CATS).filter(k=>menu.lain.some(i=>(LAIN_CATS[i.category]?i.category:'lain')===k));}
+function normCat(){const used=usedLainCats();if(curCat==='lain'||(curCat.startsWith('lain:')&&!used.includes(curCat.slice(5))))curCat=used.length?'lain:'+used[0]:'daifuku';}
+function lainCatButtons(){
+  const used=usedLainCats();
+  if(!used.length)return isMgr()?`<button class="cat-btn" onclick="go('settings')" title="Add drinks, snacks or food in Settings">+ Items</button>`:'';
+  return used.map(k=>`<button class="cat-btn ${curCat==='lain:'+k?'active':''}" onclick="setCat('lain:${k}')">${esc(LAIN_CATS[k])}</button>`).join('');
+}
 function drawGrid(){
   const g=$('grid');if(!g)return;
   const tiles=tilesFor(curCat);
-  if(!tiles.length){g.innerHTML=`<div class="empty">${curCat==='lain'?(isMgr()?'No items yet. Add them in Settings → Other Items.':'No items yet.'):'No flavour found.'}</div>`;return;}
+  if(!tiles.length){g.innerHTML=`<div class="empty">${curCat.startsWith('lain')?(search?'No item found.':(isMgr()?'No items yet. Add them in Settings → Other Items.':'No items yet.')):'No flavour found.'}</div>`;return;}
   const track=stockTracking();
   g.innerHTML=tiles.map(t=>{const inCart=cart.find(c=>c.key===t.key);const left=track&&t.cat!=='lain'?stockLeft(t.key):null;const out=left!==null&&left<=0;
     return`<button class="tile ${t.cat} ${out?'out':''}" data-key="${esc(t.key)}" onclick="addItem(this.dataset.key)">${inCart?`<span class="t-badge">${inCart.qty}</span>`:''}<span class="t-name">${esc(t.name)}</span><span class="t-price">${rm(t.price)}${left!==null?` · <span class="t-stock ${left>0&&left<=3?'low':''}">${out?(left<0?'Over '+(-left):'Sold out'):left+' left'}</span>`:''}</span></button>`;}).join('');
@@ -435,7 +444,7 @@ function findTile(key){const [cat]=key.split('|');return tilesFor(cat).find(t=>t
 function addItem(key){
   if(stockTracking()&&!key.startsWith('lain|')&&stockLeft(key)<=0){toast('⚠️ '+(key.startsWith('bites|')?'Bites Plain':key.split('|')[1])+' is out of stock in the system','error');}
   const ex=cart.find(c=>c.key===key);
-  if(ex)ex.qty++;else{const t=findTile(key);if(!t)return;cart.push({key:t.key,name:t.name,cat:t.cat,price:t.price,qty:1});}
+  if(ex)ex.qty++;else{const t=findTile(key);if(!t)return;cart.push({key:t.key,name:t.name,cat:t.cat,sub:t.sub,price:t.price,qty:1});}
   if(navigator.vibrate)navigator.vibrate(12);
   drawGrid();drawCart();
 }
@@ -449,7 +458,7 @@ function drawCart(){
   const T=cartTotals();
   $('cartTitle').textContent=T.count?`Cart (${T.count})`:'Cart';
   const mp=$('miniPay');if(mp){mp.disabled=!cart.length;mp.textContent=cart.length?'PAY '+rm(T.total):'PAY';}
-  l.innerHTML=!cart.length?'<div class="empty">Tap a flavour to add</div>':cart.map((c,i)=>`<div class="c-row"><div class="c-info"><div class="c-name">${esc(c.name)}</div><div class="c-sub">${c.cat==='daifuku'?'Daifuku':c.cat==='bites'?'Mochi Bites':'Other'} · ${rm(c.price)}</div></div><div class="qty"><button onclick="changeQty(${i},-1)">−</button><span>${c.qty}</span><button onclick="changeQty(${i},1)">+</button></div><div class="c-amt">${(c.price*c.qty).toFixed(2)}</div></div>`).join('');
+  l.innerHTML=!cart.length?'<div class="empty">Tap a flavour to add</div>':cart.map((c,i)=>`<div class="c-row"><div class="c-info"><div class="c-name">${esc(c.name)}</div><div class="c-sub">${c.cat==='daifuku'?'Daifuku':c.cat==='bites'?'Mochi Bites':esc(c.sub||'Other')} · ${rm(c.price)}</div></div><div class="qty"><button onclick="changeQty(${i},-1)">−</button><span>${c.qty}</span><button onclick="changeQty(${i},1)">+</button></div><div class="c-amt">${(c.price*c.qty).toFixed(2)}</div></div>`).join('');
   $('cartFoot').innerHTML=`
     <div class="sum-row"><span>Subtotal</span><span>${rm(T.subtotal)}</span></div>
     <div class="sum-row"><span><button class="disc-btn" onclick="openDiscount()" ${cart.length?'':'disabled'}>${T.discount>0?'Discount (edit)':'+ Discount'}</button></span><span>${T.discount>0?'− '+rm(T.discount):''}</span></div>
@@ -897,7 +906,7 @@ async function renderSettings(){
     <p class="note">New cafe staff? Add them in Internal App → Setup (role Staff) first, then tick them here.</p>
   </div>
 
-  <div class="card"><div class="card-title">Other Items (drinks, add-ons, boxes) <button class="btn sm" onclick="editItem()">+ Add</button></div>
+  <div class="card"><div class="card-title">Menu Items (drinks, snacks, food, other) <button class="btn sm" onclick="editItem()">+ Add</button></div>
     <div id="itemList"><div class="muted">Loading...</div></div>
   </div>
   </div></div>`;
