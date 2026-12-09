@@ -117,6 +117,7 @@ button{font-family:inherit;cursor:pointer}
 .stamps{display:flex;align-items:center;gap:4px;margin-top:7px;flex-wrap:wrap}
 .sd{width:15px;height:15px;border-radius:50%;border:2px solid var(--pink);background:#fff}
 .sd.on{background:var(--pink)}
+.pts{font-weight:800;color:var(--pink-dark);font-size:0.9rem;margin-right:6px}
 .st-n{font-size:0.76rem;font-weight:800;color:var(--pink-dark);margin-left:4px}
 .cust-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
 .cust-actions:empty{display:none}
@@ -125,6 +126,7 @@ button{font-family:inherit;cursor:pointer}
 .eb-bar .eb-hint{font-size:0.74rem;text-align:right;max-width:55%}
 .eb-bar.ok{background:#E8F6EE;border-color:#BFE3CC;color:var(--green-dark);font-weight:700}
 .eb-bar.done,.eb-bar.idle{background:var(--cream);border-color:var(--border);color:var(--muted);font-weight:600;font-size:0.78rem}
+.rw-row span:last-child{white-space:nowrap;margin-left:8px}
 .rw-row{display:flex;justify-content:space-between;align-items:center;font-size:0.86rem;color:var(--green-dark);font-weight:700;padding:3px 0}
 .chips{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
 .chip-f{border:2px solid var(--border);background:#fff;border-radius:999px;padding:7px 13px;font-weight:700;font-size:0.8rem;color:var(--text)}
@@ -567,7 +569,7 @@ function showDone(sale){
   <div class="muted" style="margin:4px 0 14px">${rm(sale.total)} · ${esc(PAY_LABELS[sale.payment_method])}${sale.payment_detail?' ('+esc(sale.payment_detail)+')':''}</div>
   ${sale.payment_method==='cash'?`<div class="muted" style="font-weight:700">CHANGE</div><div class="chg">${rm(sale.change_given)}</div>`:''}
   ${sale.payment_method==='split'?`<div class="muted" style="font-weight:700">Cash ${rm(sale.cash_received)} · QR ${rm(sale.total-sale.cash_received)}</div>`:''}
-  ${sale.customer_id?`<div class="cust-card" style="margin-top:14px;text-align:center"><b>👤 ${esc(sale.customer_name||'Customer')}</b> · +${sale.stamps_earned||0} stamp(s) · now <b>${sale.stamps_balance}/${loyaltyCfg().need}</b>${sale.stamps_balance>=loyaltyCfg().need?'<div style="font-weight:800;color:var(--green-dark);margin-top:4px">🎁 Free Daifuku ready for next visit!</div>':''}</div>`:''}
+  ${sale.customer_id?`<div class="cust-card" style="margin-top:14px;text-align:center"><b>👤 ${esc(sale.customer_name||'Customer')}</b> · +${sale.stamps_earned||0} pts · balance <b>${sale.stamps_balance} pts</b>${sale.stamps_balance>=loyaltyCfg().need?'<div style="font-weight:800;color:var(--green-dark);margin-top:4px">🎁 Enough points for a reward next visit!</div>':''}</div>`:''}
   </div>
   <div class="btn-row"><button class="btn outline" onclick="printReceipt(lastSale)">🖨️ ${autoPrintOn()?'Reprint':'Print Receipt'}</button><button class="btn green" onclick="closeModal();renderSell()">New Sale →</button></div>`);
 }
@@ -900,12 +902,13 @@ async function renderSettings(){
 
   ${earlyBirdSettingsHtml()}
 
-  <div class="card"><div class="card-title">Loyalty Stamp Card</div>
-    <div class="row"><div class="fg"><label class="label">Stamps for 1 free Daifuku</label><input class="input" id="ly_need" type="number" min="1" value="${loyaltyCfg().need}"></div>
-    <div class="fg"><label class="label">Stamps per Daifuku</label><input class="input" id="ly_perd" type="number" min="0" value="${loyaltyCfg().perD}"></div>
-    <div class="fg"><label class="label">Stamps per Bites pack</label><input class="input" id="ly_perb" type="number" min="0" value="${loyaltyCfg().perB}"></div></div>
-    <label class="switch"><span>Birthday reward: 1 free Daifuku once in the birthday month</span><input type="checkbox" id="ly_bday" ${loyaltyCfg().bday?'checked':''}></label>
-    <p class="note">Free (reward) Daifuku don't earn stamps. Changes apply to new sales.</p>
+  <div class="card"><div class="card-title">⭐ Mika Points (loyalty)</div>
+    <div class="row"><div class="fg" style="max-width:220px"><label class="label">Points per RM1 spent</label><input class="input" id="ly_perrm" type="number" min="0" step="0.5" value="${loyaltyCfg().perRM}"></div></div>
+    <label class="label">Rewards customers can redeem</label>
+    <div id="lyCat">${loyaltyCfg().catalog.map(lyRow).join('')}</div>
+    <button class="btn sm outline" onclick="addLyRow()">+ Add reward</button>
+    <label class="switch" style="margin-top:10px"><span>Birthday reward: 1 free Daifuku once in the birthday month</span><input type="checkbox" id="ly_bday" ${loyaltyCfg().bday?'checked':''}></label>
+    <p class="note">Points are earned on the amount paid (after discounts and free items), rounded down. Free items earn nothing. Changes apply to new sales.</p>
     <div class="btn-row"><button class="btn" onclick="saveLoyalty()">Save Loyalty</button></div>
   </div>
 
@@ -1018,12 +1021,12 @@ function receiptLines(s){
   L.push({t:dash()});
   L.push({t:padLR('Subtotal',(+s.subtotal).toFixed(2))});
   if(+s.discount>0)L.push({t:padLR('Discount','-'+(+s.discount).toFixed(2))});
-  (s.rewards||[]).forEach(r=>L.push({t:padLR(r.type==='birthday'?'Birthday reward':r.type==='earlybird'?'Early bird gift':'Stamp reward','-'+(+r.amount).toFixed(2))}));
+  (s.rewards||[]).forEach(r=>L.push({t:padLR(r.type==='birthday'?'Birthday reward':r.type==='earlybird'?'Early bird gift':r.type==='points'?'Points reward':'Stamp reward','-'+(+r.amount).toFixed(2))}));
   L.push({t:padLR('TOTAL','RM '+(+s.total).toFixed(2),Math.floor(W()/2)),big:1,b:1});
   L.push({t:padLR('Payment',s.payment_method==='duitnow'?'QR':(PAY_LABELS[s.payment_method]||s.payment_method)+(s.payment_detail?' ('+s.payment_detail+')':''))});
   if(s.payment_method==='split'){const P=payParts(s);L.push({t:padLR('  Cash',P.cash.toFixed(2))});L.push({t:padLR('  QR',P.duitnow.toFixed(2))});}
   if(s.payment_method==='cash'&&s.cash_received!=null){L.push({t:padLR('Cash',(+s.cash_received).toFixed(2))});L.push({t:padLR('Change',(+s.change_given).toFixed(2))});}
-  if(s.customer_id&&s.stamps_balance!=null){L.push({t:dash()});L.push({t:padLR('Stamps earned','+'+(s.stamps_earned||0))});L.push({t:padLR('Stamp card',s.stamps_balance+'/'+loyaltyCfg().need)});if(s.stamps_balance>=loyaltyCfg().need)L.push({t:'Free Daifuku on your next visit!',c:1,b:1});}
+  if(s.customer_id&&s.stamps_balance!=null){L.push({t:dash()});L.push({t:padLR('Points earned','+'+(s.stamps_earned||0))});L.push({t:padLR('Mika Points',s.stamps_balance+' pts')});if(s.stamps_balance>=loyaltyCfg().need)L.push({t:'Redeem a reward on your next visit!',c:1,b:1});}
   L.push({t:dash()});
   if(settings.receipt_footer)wrap(settings.receipt_footer).forEach(x=>L.push({t:x,c:1}));
   L.push({t:'@mika_mochi.my',c:1});
@@ -1156,29 +1159,44 @@ function printSummary(){
 const CRM_FIELDS=['customer_id','customer_name','customer_phone','stamps_earned','stamps_balance','rewards'];
 const MONTHS=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 let cust=null;      // customer attached to the current cart
-let rewards=[];     // [{type:'stamp'|'birthday',amount,label,stamps}]
+let rewards=[];     // [{type:'points'|'birthday'|'earlybird',amount,label,stamps(=points used)}]
 function stripCrm(s){const o={...s};CRM_FIELDS.forEach(k=>delete o[k]);return o;}
 function normPhone(p){let d=String(p||'').replace(/\D/g,'');if(d.startsWith('60'))d='0'+d.slice(2);return d;}
 function waPhone(p){const d=normPhone(p);return d.startsWith('0')?'60'+d.slice(1):d;}
 function fmtPhone(p){const d=normPhone(p);return d.length>4?d.slice(0,3)+'-'+d.slice(3):d;}
-function loyaltyCfg(){const b=settings.birthday_reward;return{need:Math.max(1,parseInt(settings.loyalty_stamps_needed)||10),perD:settings.loyalty_per_daifuku==null||settings.loyalty_per_daifuku===''?1:+settings.loyalty_per_daifuku,perB:+settings.loyalty_per_bites||0,bday:!(b===false||b==='false')};}
-// stamp changes waiting to be written to the customer record (works offline)
+// Points start only after the one-time stamp→points conversion SQL has run (it sets this flag), so nothing is converted twice.
+function pointsReady(){const v=settings.points_converted;return v===true||v==='true';}
+function defaultCatalog(){const coin=menu.lain.find(i=>/cheese\s*coin/i.test(i.name));return [{pts:60,reward:'cat:daifuku'},{pts:120,reward:'cat:minuman'},{pts:120,reward:coin?'item:'+coin.id:'cat:snack'},{pts:150,reward:'cat:bites'}];}
+// Mika Points: RM1 spent = perRM points; rewards are redeemed from a catalog. (Balance is stored in the customers.stamps column.)
+function loyaltyCfg(){const b=settings.birthday_reward;const cat=Array.isArray(settings.points_catalog)&&settings.points_catalog.length?settings.points_catalog:defaultCatalog();const pts=cat.map(c=>+c.pts||0).filter(x=>x>0);return{perRM:settings.points_per_rm==null||settings.points_per_rm===''?1:+settings.points_per_rm,catalog:cat,need:pts.length?Math.min(...pts):60,bday:!(b===false||b==='false')};}
+// point changes waiting to be written to the customer record (works offline)
 function custQueue(){return lsGet('mm_pos_cust_queue',[]);}
 function custPendingStamps(id){return custQueue().filter(q=>q.customer_id===id).reduce((a,q)=>a+(q.d_stamps||0),0);}
 function custStamps(c){return Math.max(0,(c.stamps||0)+custPendingStamps(c.id));}
 function bdayThisMonth(c){return !!c.birth_month&&+c.birth_month===new Date().getMonth()+1;}
 function bdayAvailable(c){const y=new Date().getFullYear();const pend=custQueue().some(q=>q.customer_id===c.id&&q.birthday_year===y);return loyaltyCfg().bday&&bdayThisMonth(c)&&+c.birthday_claimed_year!==y&&!pend;}
 function daifukuInCart(){return cart.filter(c=>c.cat==='daifuku').reduce((a,c)=>a+c.qty,0);}
-function stampsEarned(items,rw){const L=loyaltyCfg();const d=items.filter(i=>i.cat==='daifuku').reduce((a,i)=>a+i.qty,0)-(rw||[]).filter(r=>!r.cat||r.cat==='daifuku').length;const b=items.filter(i=>i.cat==='bites').reduce((a,i)=>a+i.qty,0);return Math.max(0,d)*L.perD+b*L.perB;}
+function stampsEarned(items,rw,total){return Math.max(0,Math.floor((+total||0)*loyaltyCfg().perRM+1e-9));}
 
 function drawCustBar(){
   const el=$('custBar');if(!el)return;
   if(!cust){el.innerHTML=`<button class="cust-add" onclick="openCustomer()">👤 Add customer (phone no.)</button>`;return;}
-  const L=loyaltyCfg();const st=custStamps(cust);
-  const dots=L.need<=15?Array.from({length:L.need},(_,i)=>`<span class="sd ${i<Math.min(st,L.need)?'on':''}"></span>`).join(''):'';
+  if(!pointsReady()){el.innerHTML=`<div class="cust-card"><div class="cust-top"><div><b>${esc(cust.name||'Customer')}</b> <span class="muted">${esc(fmtPhone(cust.phone))}</span>${bdayThisMonth(cust)?' 🎂':''}</div><button class="x-btn" style="width:28px;height:28px;font-size:.85rem" onclick="detachCustomer()" title="Remove customer">✕</button></div><div class="note">⏳ Mika Points are being set up — points start soon.</div><div class="cust-actions">${bdayAvailable(cust)&&!rewards.some(r=>r.type==='birthday')?`<button class="btn sm" onclick="addReward('birthday')">🎂 Birthday free Daifuku</button>`:''}</div></div>`;return;}
+  const L=loyaltyCfg();const avail=custStamps(cust)-rewards.reduce((a,r)=>a+(r.stamps||0),0);
+  const next=L.catalog.filter(c=>+c.pts>avail).sort((a,b)=>a.pts-b.pts)[0];
+  const can=L.catalog.map((c,i)=>({...c,i})).filter(c=>+c.pts>0&&+c.pts<=avail);
   el.innerHTML=`<div class="cust-card"><div class="cust-top"><div><b>${esc(cust.name||'Customer')}</b> <span class="muted">${esc(fmtPhone(cust.phone))}</span>${bdayThisMonth(cust)?' 🎂':''}</div><button class="x-btn" style="width:28px;height:28px;font-size:.85rem" onclick="detachCustomer()" title="Remove customer">✕</button></div>
-  <div class="stamps">${dots}<span class="st-n">${st}/${L.need} stamps</span></div>
-  <div class="cust-actions">${st>=L.need&&!rewards.some(r=>r.type==='stamp')?`<button class="btn sm green" onclick="addReward('stamp')">🎁 Redeem free Daifuku</button>`:''}${bdayAvailable(cust)&&!rewards.some(r=>r.type==='birthday')?`<button class="btn sm" onclick="addReward('birthday')">🎂 Birthday free Daifuku</button>`:''}</div></div>`;
+  <div class="stamps"><span class="pts">⭐ ${avail} pts</span>${next?`<span class="st-n">${next.pts-avail} more for ${esc(ebRewardLabel(next.reward))}</span>`:''}</div>
+  <div class="cust-actions">${can.map(c=>`<button class="btn sm green" onclick="redeemPoints(${c.i})">🎁 ${c.pts} pts · ${esc(ebRewardLabel(c.reward))}</button>`).join('')}${bdayAvailable(cust)&&!rewards.some(r=>r.type==='birthday')?`<button class="btn sm" onclick="addReward('birthday')">🎂 Birthday free Daifuku</button>`:''}</div></div>`;
+}
+function redeemPoints(i){
+  const c=loyaltyCfg().catalog[i];if(!c||!cust||!pointsReady())return;
+  const avail=custStamps(cust)-rewards.reduce((a,r)=>a+(r.stamps||0),0);
+  if(avail<+c.pts)return toast('Not enough points','error');
+  const label=ebRewardLabel(c.reward);const line=ebEligibleLine(c.reward);
+  if(!line)return toast('Add '+label+' to the cart first, then tap the reward','error');
+  rewards.push({type:'points',key:line.key,cat:line.cat,item:line.name,amount:r2(line.price),label:'Points reward: free '+line.name+' ('+c.pts+' pts)',stamps:+c.pts});
+  drawCart();
 }
 function detachCustomer(){cust=null;rewards=[];drawCart();}
 function addReward(type){
@@ -1207,13 +1225,13 @@ async function custSearch(){
   if(error){el.innerHTML=`<p class="note" style="color:var(--red)">${/mm_pos_customers/.test(error.message||'')?'Customer table missing — run the CRM SQL first.':(navigator.onLine?esc(error.message):'Customer lookup needs internet.')}</p>`;return;}
   window._custRes=data||[];const L=loyaltyCfg();
   const exact=window._custRes.some(c=>normPhone(c.phone)===d);
-  el.innerHTML=window._custRes.map((c,i)=>`<div class="list-item" style="cursor:pointer" onclick="attachCustomer(${i})"><div class="li-main"><div class="li-title">${esc(c.name||'—')} ${bdayThisMonth(c)?'🎂':''}</div><div class="li-meta">${esc(fmtPhone(c.phone))} · ${custStamps(c)}/${L.need} stamps · ${c.visits||0} visits</div></div><span class="btn sm">Select</span></div>`).join('')
+  el.innerHTML=window._custRes.map((c,i)=>`<div class="list-item" style="cursor:pointer" onclick="attachCustomer(${i})"><div class="li-main"><div class="li-title">${esc(c.name||'—')} ${bdayThisMonth(c)?'🎂':''}</div><div class="li-meta">${esc(fmtPhone(c.phone))} · ⭐ ${custStamps(c)} pts · ${c.visits||0} visits</div></div><span class="btn sm">Select</span></div>`).join('')
     +(exact?'':(d.length>=10?`<button class="btn green" style="width:100%;margin-top:10px" onclick="openCustForm(null,'${d}')">+ Register new customer ${esc(fmtPhone(d))}</button>`:'<p class="note">Not found? Type the full number to register.</p>'));
 }
 function attachCustomer(i){
   cust=(window._custRes||[])[i];if(!cust)return;rewards=[];closeModal();drawCart();
   if(bdayAvailable(cust))toast('🎂 Birthday month! A free Daifuku is available','success');
-  else if(custStamps(cust)>=loyaltyCfg().need)toast('🎁 Stamp card full — free Daifuku available','success');
+  else if(custStamps(cust)>=loyaltyCfg().need)toast('🎁 Enough points for a reward','success');
 }
 function openCustForm(id,phone,fromList){
   const c=id?((_custList.find(x=>x.id===id))||{}):{phone:phone||''};
@@ -1242,10 +1260,10 @@ async function saveCustomer(id,fromList){
   if(cust.id&&bdayAvailable(cust))toast('🎂 Birthday month! A free Daifuku is available','success');
 }
 
-// --- link a sale to the customer; update stamps via a queue (works offline) ---
+// --- link a sale to the customer; update points via a queue (works offline) ---
 function attachCustToSale(sale){
   if(!cust||!cust.id)return;
-  const earned=stampsEarned(sale.items,rewards);const used=rewards.reduce((a,r)=>a+(r.stamps||0),0);
+  const earned=pointsReady()?stampsEarned(sale.items,rewards,sale.total):0;const used=rewards.reduce((a,r)=>a+(r.stamps||0),0);
   const before=custStamps(cust);
   sale.customer_id=cust.id;sale.customer_name=cust.name||'';sale.customer_phone=cust.phone||'';
   sale.stamps_earned=earned;sale.stamps_balance=Math.max(0,before-used+earned);
@@ -1321,12 +1339,12 @@ function drawCustomers(){
 }
 function drawCustList(){
   const el=$('custList');if(!el)return;const list=custFiltered();const need=loyaltyCfg().need;
-  el.innerHTML=!list.length?'<div class="empty">No customers found.</div>':`<p class="note" style="margin:0 0 4px">${list.length} customer${list.length>1?'s':''}</p>`+list.slice(0,300).map(c=>`<div class="list-item" style="cursor:pointer" onclick="custDetail('${esc(c.id)}')"><div class="li-main"><div class="li-title">${esc(c.name||'—')} ${bdayThisMonth(c)?'🎂':''} ${c.marketing_ok?'<span class="pill ok">Promo OK</span>':''} ${custStamps(c)>=need?'<span class="pill">🎁 Reward</span>':''}</div><div class="li-meta">${esc(fmtPhone(c.phone))} · ${custStamps(c)}/${need} stamps · ${c.visits||0} visits · ${rm(c.total_spent)} · ${c.last_visit?'last '+new Date(c.last_visit).toLocaleDateString('en-GB',{day:'numeric',month:'short'}):'no visits yet'}</div></div></div>`).join('')+(list.length>300?'<p class="note">Showing first 300 — use search to narrow down.</p>':'');
+  el.innerHTML=!list.length?'<div class="empty">No customers found.</div>':`<p class="note" style="margin:0 0 4px">${list.length} customer${list.length>1?'s':''}</p>`+list.slice(0,300).map(c=>`<div class="list-item" style="cursor:pointer" onclick="custDetail('${esc(c.id)}')"><div class="li-main"><div class="li-title">${esc(c.name||'—')} ${bdayThisMonth(c)?'🎂':''} ${c.marketing_ok?'<span class="pill ok">Promo OK</span>':''} ${custStamps(c)>=need?'<span class="pill">🎁 Reward</span>':''}</div><div class="li-meta">${esc(fmtPhone(c.phone))} · ⭐ ${custStamps(c)} pts · ${c.visits||0} visits · ${rm(c.total_spent)} · ${c.last_visit?'last '+new Date(c.last_visit).toLocaleDateString('en-GB',{day:'numeric',month:'short'}):'no visits yet'}</div></div></div>`).join('')+(list.length>300?'<p class="note">Showing first 300 — use search to narrow down.</p>':'');
 }
 async function custDetail(id){
   const c=_custList.find(x=>x.id===id);if(!c)return;const need=loyaltyCfg().need;
   openModal(`<h2>${esc(c.name||'Customer')} ${bdayThisMonth(c)?'🎂':''}<button class="x-btn" onclick="closeModal()">✕</button></h2>
-  <div class="stat-grid"><div class="stat"><div class="v">${custStamps(c)}/${need}</div><div class="l">Stamps</div></div><div class="stat"><div class="v">${c.visits||0}</div><div class="l">Visits</div></div><div class="stat"><div class="v">${rm(c.total_spent)}</div><div class="l">Total spent</div></div></div>
+  <div class="stat-grid"><div class="stat"><div class="v">${custStamps(c)}</div><div class="l">Points</div></div><div class="stat"><div class="v">${c.visits||0}</div><div class="l">Visits</div></div><div class="stat"><div class="v">${rm(c.total_spent)}</div><div class="l">Total spent</div></div></div>
   <div class="line"><span>Phone</span><b>${esc(fmtPhone(c.phone))}</b></div>
   <div class="line"><span>Birthday</span><b>${c.birth_month?(c.birth_day?c.birth_day+' ':'')+MONTHS[c.birth_month-1]:'—'}${+c.birthday_claimed_year===new Date().getFullYear()?' · reward used this year':''}</b></div>
   <div class="line"><span>Promo via WhatsApp</span><b>${c.marketing_ok?'Agreed':'No'}</b></div>
@@ -1335,7 +1353,7 @@ async function custDetail(id){
   <div class="line"><span>Favourite</span><b id="cdFav">…</b></div>
   ${c.notes?`<p class="note" style="white-space:pre-line">${esc(c.notes)}</p>`:''}
   <div style="font-weight:800;margin:14px 0 4px">Recent purchases</div><div id="cdSales" class="muted">Loading...</div>
-  <div class="btn-row"><a class="btn green" style="text-align:center;text-decoration:none" href="https://wa.me/${waPhone(c.phone)}" target="_blank" rel="noopener">WhatsApp</a><button class="btn outline" onclick="openCustForm('${esc(c.id)}','',1)">Edit</button>${isMgr()?`<button class="btn outline" onclick="adjustStamps('${esc(c.id)}')">Adjust stamps</button>`:''}</div>`,true);
+  <div class="btn-row"><a class="btn green" style="text-align:center;text-decoration:none" href="https://wa.me/${waPhone(c.phone)}" target="_blank" rel="noopener">WhatsApp</a><button class="btn outline" onclick="openCustForm('${esc(c.id)}','',1)">Edit</button>${isMgr()?`<button class="btn outline" onclick="adjustStamps('${esc(c.id)}')">Adjust points</button>`:''}</div>`,true);
   const {data}=await sb.from('mm_pos_sales').select('*').eq('customer_id',id).order('created_at',{ascending:false}).limit(15);
   const list=data||[];const fav={};
   list.filter(s=>!s.voided).forEach(s=>(s.items||[]).forEach(i=>{if(i.cat!=='lain')fav[i.name]=(fav[i.name]||0)+i.qty;}));
@@ -1345,16 +1363,16 @@ async function custDetail(id){
 }
 async function adjustStamps(id){
   const c=_custList.find(x=>x.id===id);if(!c)return;const now=custStamps(c);
-  const v=prompt(`Set stamps for ${c.name} (currently ${now}):`,String(now));if(v===null)return;
+  const v=prompt(`Set points for ${c.name} (currently ${now}):`,String(now));if(v===null)return;
   const n=parseInt(v);if(isNaN(n)||n<0)return toast('Enter a valid number','error');
   const reason=prompt('Reason? (e.g. moved from paper card)')||'';
-  const note=`${dateStr()} stamps ${now}→${n} by ${user.name}${reason?': '+reason:''}`;
+  const note=`${dateStr()} points ${now}→${n} by ${user.name}${reason?': '+reason:''}`;
   const {error}=await sb.from('mm_pos_customers').update({stamps:Math.max(0,n-custPendingStamps(id)),notes:(c.notes?c.notes+'\n':'')+note}).eq('id',id);
   if(error)return toast('Failed: '+error.message,'error');
-  toast('Stamps updated ✓','success');closeModal();renderCustomers();
+  toast('Points updated ✓','success');closeModal();renderCustomers();
 }
 function custCsvRows(list){
-  return [['Name','Phone','WhatsApp','Birthday','Stamps','Visits','Total spent (RM)','Last visit','Promo OK','Joined','Notes']]
+  return [['Name','Phone','WhatsApp','Birthday','Points','Visits','Total spent (RM)','Last visit','Promo OK','Joined','Notes']]
     .concat(list.map(c=>[c.name||'',c.phone||'',waPhone(c.phone),c.birth_month?(c.birth_day?c.birth_day+' ':'')+MONTHS[c.birth_month-1]:'',custStamps(c),c.visits||0,(+c.total_spent||0).toFixed(2),c.last_visit?dateStr(new Date(c.last_visit)):'',c.marketing_ok?'Yes':'No',c.created_at?dateStr(new Date(c.created_at)):'',c.notes||'']));
 }
 function exportCustCsv(){
@@ -1370,12 +1388,16 @@ async function copyCustNumbers(){
   try{await navigator.clipboard.writeText(txt);}catch(e){const t=document.createElement('textarea');t.value=txt;document.body.appendChild(t);t.select();try{document.execCommand('copy');}catch(_){}t.remove();}
   toast('Copied '+list.length+' numbers','success');
 }
+function lyRow(c){return `<div class="row ly-row" style="align-items:flex-end;margin-bottom:8px"><div class="fg" style="max-width:120px;min-width:90px;margin:0"><label class="label">Points</label><input class="input ly-pts" type="number" min="1" value="${+c.pts||''}"></div><div class="fg" style="margin:0"><label class="label">Free</label><select class="select ly-r">${ebRewardOptions(c.reward)}</select></div><div style="flex:0"><button class="btn sm outline" onclick="this.closest('.ly-row').remove()" title="Remove">✕</button></div></div>`;}
+function addLyRow(){const el=$('lyCat');if(el)el.insertAdjacentHTML('beforeend',lyRow({pts:100,reward:'cat:daifuku'}));}
 async function saveLoyalty(){
-  const ns={loyalty_stamps_needed:Math.max(1,parseInt($('ly_need').value)||10),loyalty_per_daifuku:Math.max(0,parseInt($('ly_perd').value)||0),loyalty_per_bites:Math.max(0,parseInt($('ly_perb').value)||0),birthday_reward:$('ly_bday').checked};
+  const catalog=[...document.querySelectorAll('.ly-row')].map(r=>({pts:Math.max(0,parseInt(r.querySelector('.ly-pts').value)||0),reward:r.querySelector('.ly-r').value})).filter(c=>c.pts>0).sort((a,b)=>a.pts-b.pts);
+  if(!catalog.length)return toast('Add at least one reward','error');
+  const ns={points_per_rm:Math.max(0,parseFloat($('ly_perrm').value)||0),points_catalog:catalog,birthday_reward:$('ly_bday').checked};
   const rows=Object.entries(ns).map(([key,value])=>({key,value,updated_at:new Date().toISOString()}));
   const {error}=await sb.from('mm_pos_settings').upsert(rows,{onConflict:'key'});
   if(error)return toast('Failed: '+error.message,'error');
-  settings={...settings,...ns};lsSet('mm_pos_menu_cache',{menu,settings});toast('Loyalty saved ✓','success');
+  settings={...settings,...ns};lsSet('mm_pos_menu_cache',{menu,settings});toast('Loyalty saved ✓','success');renderSettings();
 }
 
 // ===================== CAFE INVENTORY =====================
