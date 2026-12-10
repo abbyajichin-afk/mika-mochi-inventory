@@ -654,6 +654,8 @@ async function loadKedaiOrder(d){
   if(o.offDays&&o.offDays[dk])return {order:{},reason:'offday'};
   const m={};
   ['daifuku','bites'].forEach(cat=>Object.entries(o[cat]||{}).forEach(([name,days])=>{const q=+((days||{})[dk])||0;if(q>0){const k=cat==='bites'?PLAIN:cat+'|'+name;m[k]=(m[k]||0)+q;}}));
+  // The Internal App orders Bites as one total per day (bitesTotal); older orders used per-flavour Bites, read above as a fallback.
+  if(o.bitesTotal&&o.bitesTotal[dk]!==undefined){const q=+o.bitesTotal[dk]||0;if(q>0)m[PLAIN]=q;else delete m[PLAIN];}
   return {order:m,reason:Object.keys(m).length?'ok':'empty'};
 }
 let stkForm=null,stkOrder=null,stkReason='',stkShowForm=false;
