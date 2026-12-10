@@ -1023,7 +1023,11 @@ function receiptLines(s){
   L.push({t:dash()});
   L.push({t:padLR('Subtotal',(+s.subtotal).toFixed(2))});
   if(+s.discount>0)L.push({t:padLR('Discount','-'+(+s.discount).toFixed(2))});
-  (s.rewards||[]).forEach(r=>L.push({t:padLR(r.type==='birthday'?'Birthday reward':r.type==='earlybird'?'Early bird gift':r.type==='points'?'Points reward':'Stamp reward','-'+(+r.amount).toFixed(2))}));
+  (s.rewards||[]).forEach(r=>{ // name the free item on the receipt, e.g. "Early bird FREE: Cheese Coin"
+    const kind=r.type==='birthday'?'Birthday':r.type==='earlybird'?'Early bird':r.type==='points'?'Points':'Stamp';
+    const t=r.item?kind+' FREE: '+(r.cat==='bites'?'Bites ':'')+r.item:r.cat==='daifuku'?kind+' FREE: 1 Daifuku':kind+' reward',amt='-'+(+r.amount).toFixed(2);
+    if(t.length+amt.length+1<=W())L.push({t:padLR(t,amt)});else{wrap(t).forEach(x=>L.push({t:x}));L.push({t:padLR('',amt)});}
+  });
   L.push({t:padLR('TOTAL','RM '+(+s.total).toFixed(2),Math.floor(W()/2)),big:1,b:1});
   L.push({t:padLR('Payment',s.payment_method==='duitnow'?'QR':(PAY_LABELS[s.payment_method]||s.payment_method)+(s.payment_detail?' ('+s.payment_detail+')':''))});
   if(s.payment_method==='split'){const P=payParts(s);L.push({t:padLR('  Cash',P.cash.toFixed(2))});L.push({t:padLR('  QR',P.duitnow.toFixed(2))});}
