@@ -1337,7 +1337,7 @@ function drawCustomers(){
   <div class="card">
     <div class="row" style="align-items:center;margin-bottom:12px"><input class="input" placeholder="Search name or phone..." value="${esc(custQ)}" oninput="custQ=this.value;drawCustList()"><div style="flex:0;display:flex;gap:8px"><button class="btn" onclick="openCustForm(null,'',1)" style="white-space:nowrap">+ New</button></div></div>
     <div class="chips">${F.map(([k,l])=>`<button class="chip-f ${custFilter===k?'active':''}" onclick="custFilter='${k}';drawCustomers()">${l}</button>`).join('')}</div>
-    <div class="btn-row" style="margin:0 0 6px"><button class="btn outline sm" onclick="exportCustCsv()">⬇ Export CSV</button><button class="btn outline sm" onclick="copyCustNumbers()">📋 Copy WhatsApp numbers</button></div>
+    <div class="btn-row" style="margin:0 0 6px"><button class="btn outline sm" onclick="exportCustCsv()">⬇ Export CSV</button><button class="btn outline sm" onclick="copyCustNumbers()">📋 Copy WhatsApp numbers</button><button class="btn green sm" onclick="openBlast()">💬 WhatsApp Blast</button></div>
     <p class="note" style="margin-bottom:8px">Export and copy use the list below (current filter). For promo blasts, pick ✅ Promo OK first — only message customers who agreed.</p>
     <div id="custList"></div>
   </div>`;
@@ -1377,6 +1377,50 @@ async function adjustStamps(id){
   if(error)return toast('Failed: '+error.message,'error');
   toast('Points updated ✓','success');closeModal();renderCustomers();
 }
+// ===================== WHATSAPP BLAST =====================
+// Sends one prepared WhatsApp message per customer from the shop's own WhatsApp: the POS opens each chat with
+// the text filled in, staff tap Send, then move to the next. Free, and no risk of a ban from bulk tools.
+// Only customers who agreed to promos (marketing_ok) are included. Progress is kept on this device so a blast can be resumed.
+const BLAST_TEMPLATES=[
+  ['Promo / flavour baru','Hi {nama}! 🍡 Mika Mochi Cafe ada flavour baru minggu ni. Jom singgah cuba! Points kau sekarang: {points} pts ⭐'],
+  ['Birthday','Happy birthday {nama}! 🎂 Bulan ni kau dapat FREE 1 Daifuku kat Mika Mochi Cafe. Tunjuk mesej ni kat kaunter ya 💕'],
+  ['Rindu (lama tak datang)','Hi {nama}, lama tak jumpa! 🥺 Mika Mochi rindu kau. Points kau masih ada {points} pts ⭐ — jom datang tebus!'],
+  ['Reward ready','Hi {nama}! 🎁 Points kau dah {points} pts — cukup untuk tebus hadiah FREE kat Mika Mochi Cafe. Jom datang!']];
+let blast=null;
+function blastFill(t,c){const first=String(c.name||'').trim().split(/\s+/)[0]||'';return t.replace(/\{nama\}/gi,first||'there').replace(/\{points\}/gi,String(custStamps(c)));}
+function blastKey(){return 'mm_pos_blast';}
+function openBlast(){
+  const all=custFiltered();const list=all.filter(c=>c.marketing_ok&&normPhone(c.phone).length>=9);
+  if(!list.length)return toast(all.length?'No customers in this list agreed to promos (✅ Promo OK)':'No customers in this list','error');
+  const saved=lsGet(blastKey(),null);
+  blast={ids:list.map(c=>c.id),msg:saved&&saved.msg||BLAST_TEMPLATES[0][1],sent:{},skipped:all.length-list.length};
+  if(saved&&saved.msg===blast.msg)blast.sent=saved.sent||{};
+  drawBlast();
+}
+function drawBlast(){
+  const list=blast.ids.map(id=>_custList.find(c=>c.id===id)).filter(Boolean);const done=list.filter(c=>blast.sent[c.id]).length;
+  const next=list.find(c=>!blast.sent[c.id]);
+  openModal(`<h2>💬 WhatsApp Blast<button class="x-btn" onclick="closeModal()">✕</button></h2>
+  <p class="note">${list.length} customer (✅ Promo OK, ikut filter sekarang)${blast.skipped?` · ${blast.skipped} lagi tak setuju terima promo, tak dimasukkan`:''}.</p>
+  <label class="label">Template</label>
+  <div class="chips" style="margin-bottom:8px">${BLAST_TEMPLATES.map((t,i)=>`<button class="chip-f" onclick="blastTpl(${i})">${esc(t[0])}</button>`).join('')}</div>
+  <label class="label">Mesej — {nama} = nama customer, {points} = points dia</label>
+  <textarea class="input" id="blastMsg" rows="4" oninput="blastMsgChanged(this.value)">${esc(blast.msg)}</textarea>
+  <p class="note" id="blastPrev" style="white-space:pre-line;background:var(--pink-pale);padding:10px;border-radius:10px">${next?'Contoh untuk '+esc(next.name||'')+':\n'+esc(blastFill(blast.msg,next)):''}</p>
+  <div style="font-weight:800;margin:10px 0 6px">Dah hantar ${done} / ${list.length}</div>
+  ${next?`<button class="btn green" style="width:100%;font-size:1.05rem;padding:14px" onclick="blastSend('${esc(next.id)}')">Buka WhatsApp → ${esc(next.name||fmtPhone(next.phone))}</button>
+  <div class="btn-row"><button class="btn outline sm" onclick="blastMark('${esc(next.id)}','skip')">Skip yang ni</button>${done?`<button class="btn outline sm" onclick="blastReset()">Mula semula</button>`:''}</div>`:`<div class="card" style="text-align:center;font-weight:800;color:var(--green-dark)">✓ Semua dah dihantar</div><div class="btn-row"><button class="btn outline sm" onclick="blastReset()">Mula semula</button></div>`}
+  <div style="max-height:220px;overflow:auto;margin-top:10px">${list.map(c=>`<div class="line"><span>${esc(c.name||'—')} <span class="muted" style="font-size:.78rem">${esc(fmtPhone(c.phone))}</span></span><b style="color:${blast.sent[c.id]==='sent'?'var(--green-dark)':'var(--muted)'}">${blast.sent[c.id]==='sent'?'✓ Sent':blast.sent[c.id]==='skip'?'Skipped':'—'}</b></div>`).join('')}</div>
+  <p class="note">Tip: hantar sikit-sikit (contoh 30–50 sehari) supaya WhatsApp tak anggap spam.</p>`,true);
+}
+function blastSave(){lsSet(blastKey(),{msg:blast.msg,sent:blast.sent});}
+function blastMsgChanged(v){if(v!==blast.msg){blast.msg=v;blast.sent={};blastSave();const list=blast.ids.map(id=>_custList.find(c=>c.id===id)).filter(Boolean);const next=list[0];if($('blastPrev')&&next)$('blastPrev').textContent='Contoh untuk '+(next.name||'')+':\n'+blastFill(v,next);}}
+function blastTpl(i){blast.msg=BLAST_TEMPLATES[i][1];blast.sent={};blastSave();drawBlast();}
+function blastSend(id){const c=_custList.find(x=>x.id===id);if(!c)return;
+  const url='https://wa.me/'+waPhone(c.phone)+'?text='+encodeURIComponent(blastFill(blast.msg,c));
+  window.open(url,'_blank','noopener');blastMark(id,'sent');}
+function blastMark(id,st){blast.sent[id]=st;blastSave();drawBlast();}
+function blastReset(){if(!confirm('Kosongkan senarai yang dah dihantar dan mula semula?'))return;blast.sent={};blastSave();drawBlast();}
 function custCsvRows(list){
   return [['Name','Phone','WhatsApp','Birthday','Points','Visits','Total spent (RM)','Last visit','Promo OK','Joined','Notes']]
     .concat(list.map(c=>[c.name||'',c.phone||'',waPhone(c.phone),c.birth_month?(c.birth_day?c.birth_day+' ':'')+MONTHS[c.birth_month-1]:'',custStamps(c),c.visits||0,(+c.total_spent||0).toFixed(2),c.last_visit?dateStr(new Date(c.last_visit)):'',c.marketing_ok?'Yes':'No',c.created_at?dateStr(new Date(c.created_at)):'',c.notes||'']));
