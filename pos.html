@@ -68,8 +68,6 @@ button{font-family:inherit;cursor:pointer}
 .tile .t-price{font-size:0.78rem;color:var(--muted);font-weight:600;margin-top:6px}
 .tile .t-badge{position:absolute;top:8px;right:8px;background:var(--pink);color:#fff;border-radius:999px;min-width:24px;height:24px;padding:0 7px;font-size:0.78rem;font-weight:800;display:flex;align-items:center;justify-content:center}
 .tile.bites{border-left:4px solid var(--pink-dark)}
-.tile.fc{border-left:7px solid var(--fc);background:var(--fcb)}
-.tile.fc.out{background:#f4f1f0;border-left-color:#d9cfcc}
 .tile .t-stock{font-size:0.72rem;font-weight:800;color:var(--green-dark)}
 .tile .t-stock.low{color:var(--orange)}
 .tile.out{background:#f4f1f0;border-color:#e6dedb}
@@ -372,7 +370,6 @@ async function loadMenu(){
       const d=all.filter(f=>f.type==='daifuku');const b=all.filter(f=>f.type==='bites');
       const uniq=a=>[...new Set(a)];
       if(d.length)menu.daifuku=uniq(d.filter(f=>!off['daifuku|'+f.name]).map(f=>f.name));
-      menu.dcol={};d.forEach(f=>{if(f.colour)menu.dcol[f.name]=f.colour;});
       menu.bites=uniq((b.length?b.map(f=>f.name):FALLBACK_BITES).filter(n=>!off['bites|'+n]));
     }
     if(!it.error)menu.lain=(it.data||[]).filter(i=>i.active!==false).map(i=>({id:i.id,name:i.name,price:+i.price||0,category:i.category||'lain'}));
@@ -411,26 +408,6 @@ function tilesFor(cat){
   else list=menu[cat].map(n=>({key:cat+'|'+n,name:n,price:priceFor(cat),cat}));
   return q?list.filter(t=>t.name.toLowerCase().includes(q)):list;
 }
-// ---- Faster selling: flavour colours, best sellers first, out-of-stock last ----
-// Colour comes from the flavour name (Mango = yellow, Matcha = green...), else from the dough colour in mm_flavours.
-const FLAVOUR_COLOURS=[[/matcha/,'#6FA85A'],[/pistachio/,'#9DBE5C'],[/mint/,'#4FB8A0'],[/ube|taro|yam/,'#9470C8'],[/blueberry/,'#4F7FE0'],[/blackcurrant/,'#6A4597'],[/mulberry/,'#8C3F86'],[/blackberry/,'#5B2A55'],[/raspberry/,'#DD3F75'],[/cranberry/,'#B3263E'],[/red velvet/,'#C0392B'],[/red bean/,'#8B3A3A'],[/strawberry/,'#EE6E9A'],[/mango/,'#F2A922'],[/lemon|yuzu/,'#E8D43C'],[/passion/,'#E6B422'],[/peach/,'#F39A70'],[/durian/,'#B8B045'],[/pumpkin/,'#E07B2A'],[/banan/,'#E9C95A'],[/pina|coconut|kelapa/,'#D9C89A'],[/biscoff|lotus/,'#C2833F'],[/caramel|seasalt|sea salt/,'#CF9446'],[/mocha|coffee|kopi|tiramisu/,'#8A5A3C'],[/choc|coklat|blackforest|black forest|bueno|nutella|cloud/,'#6B3E26'],[/cookie|oreo/,'#4A4A4A'],[/vanilla|cheese|original/,'#CDBB94']];
-const DOUGH_COLOURS={coklat:'#6B3E26',putih:'#CDBB94',caramel:'#CF9446',coffee:'#8A5A3C',hijau:'#6FA85A','hijau matcha':'#6FA85A',mint:'#4FB8A0',pink:'#EE6E9A',biru:'#4F7FE0','kuning lemon':'#E8D43C','kuning mangga':'#F2A922',red:'#D33B3B','merah gelap':'#8B3A3A','ungu cair':'#9470C8',peach:'#F39A70',orange:'#E07B2A'};
-function flavourColour(cat,name){const n=String(name||'').toLowerCase();for(const [re,c] of FLAVOUR_COLOURS)if(re.test(n))return c;
-  const d=cat==='daifuku'&&menu.dcol?String(menu.dcol[name]||'').toLowerCase():'';return DOUGH_COLOURS[d]||'#E58BA6';}
-let popRank={};
-async function loadPopularity(){ // units sold per flavour over the last 14 days, refreshed once a day
-  const today=dateStr(),c=lsGet('mm_pos_pop',null);if(c&&c.date===today){popRank=c.rank||{};return;}
-  try{const f=new Date();f.setDate(f.getDate()-14);
-    const {data,error}=await sb.from('mm_pos_sales').select('items').gte('sale_date',dateStr(f)).lt('sale_date',today).eq('voided',false).limit(10000);
-    if(error)throw error;const r={};(data||[]).forEach(s=>(s.items||[]).forEach(i=>{if(i.cat==='daifuku'||i.cat==='bites')r[i.cat+'|'+i.name]=(r[i.cat+'|'+i.name]||0)+(+i.qty||0);}));
-    popRank=r;lsSet('mm_pos_pop',{date:today,rank:r});if(curView==='sell')drawGrid();
-  }catch(e){if(c)popRank=c.rank||{};}
-}
-function sortTiles(tiles){
-  if(!tiles.length||tiles[0].cat==='lain')return tiles;const track=stockTracking();
-  return tiles.map((t,i)=>({t,i,out:track&&stockLeft(t.key)<=0&&!cart.some(c=>c.key===t.key)?1:0,p:popRank[t.key]||0}))
-    .sort((a,b)=>a.out-b.out||b.p-a.p||a.i-b.i).map(x=>x.t);
-}
 function renderSell(){
   normCat();
   if(user&&stock.date&&stock.date!==dateStr())loadStock().then(drawGrid);
@@ -465,12 +442,11 @@ function lainCatButtons(){
 }
 function drawGrid(){
   const g=$('grid');if(!g)return;
-  const tiles=sortTiles(tilesFor(curCat));
+  const tiles=tilesFor(curCat);
   if(!tiles.length){g.innerHTML=`<div class="empty">${curCat.startsWith('lain')?(search?'No item found.':(isMgr()?'No items yet. Add them in Settings → Other Items.':'No items yet.')):'No flavour found.'}</div>`;return;}
   const track=stockTracking();
   g.innerHTML=tiles.map(t=>{const inCart=cart.find(c=>c.key===t.key);const left=track&&t.cat!=='lain'?stockLeft(t.key):null;const out=left!==null&&left<=0;
-    const fc=t.cat==='lain'?'':flavourColour(t.cat,t.name);
-    return`<button class="tile ${t.cat} ${fc?'fc':''} ${out?'out':''}" ${fc?`style="--fc:${fc};--fcb:${fc}1F"`:''} data-key="${esc(t.key)}" onclick="addItem(this.dataset.key)">${inCart?`<span class="t-badge">${inCart.qty}</span>`:''}<span class="t-name">${esc(t.name)}</span><span class="t-price">${rm(t.price)}${left!==null?` · <span class="t-stock ${left>0&&left<=3?'low':''}">${out?(left<0?'Over '+(-left):'Sold out'):left+' left'}</span>`:''}</span></button>`;}).join('');
+    return`<button class="tile ${t.cat} ${out?'out':''}" data-key="${esc(t.key)}" onclick="addItem(this.dataset.key)">${inCart?`<span class="t-badge">${inCart.qty}</span>`:''}<span class="t-name">${esc(t.name)}</span><span class="t-price">${rm(t.price)}${left!==null?` · <span class="t-stock ${left>0&&left<=3?'low':''}">${out?(left<0?'Over '+(-left):'Sold out'):left+' left'}</span>`:''}</span></button>`;}).join('');
 }
 function findTile(key){const [cat]=key.split('|');return tilesFor(cat).find(t=>t.key===key)||[...tilesFor('daifuku'),...tilesFor('bites'),...tilesFor('lain')].find(t=>t.key===key);}
 function addItem(key){
@@ -659,7 +635,7 @@ async function loadStock(){
     const [{data,error},{list}]=await Promise.all([sb.from('mm_pos_stock_days').select('*').eq('stock_date',d).maybeSingle(),fetchSales(d,d)]);
     if(error)throw error;
     stock={date:d,row:data||null,receipts:(data&&data.receipts)||[]};
-    soldToday=soldMap(list);ebGivenToday=countEarlyBird(list);loadPopularity();
+    soldToday=soldMap(list);ebGivenToday=countEarlyBird(list);
     lsSet('mm_pos_stock_cache',{stock,soldToday,ebGivenToday});
   }catch(e){
     const c=lsGet('mm_pos_stock_cache',null);
