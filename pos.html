@@ -353,10 +353,13 @@ function logout(){
 }
 
 // ===================== DATA LOAD =====================
+// Flavours switched off in the Internal App (key 'daifuku|Name'). Stock In skips them even if the Production Order still has a quantity.
+let flavourOff={};
 async function loadMenu(){
   // cached copy first so POS still works offline
   const cached=lsGet('mm_pos_menu_cache',null);
   if(cached){menu=cached.menu;settings={...DEFAULT_SETTINGS,...cached.settings};}
+  if(cached&&cached.menu&&cached.menu.off)flavourOff=cached.menu.off;
   try{
     const [fl,st,it,se]=await Promise.all([
       sb.from('mm_flavours').select('*').order('sort_order',{ascending:true}),
@@ -365,6 +368,7 @@ async function loadMenu(){
       sb.from('mm_pos_settings').select('*')
     ]);
     const off={};(st.data||[]).forEach(r=>{if(r.active===false)off[r.flavour_type+'|'+r.flavour_name]=1;});
+    if(!st.error){flavourOff=off;menu.off=off;}
     if(!fl.error){
       const all=fl.data||[];
       const d=all.filter(f=>f.type==='daifuku');const b=all.filter(f=>f.type==='bites');
@@ -653,7 +657,7 @@ async function loadKedaiOrder(d){
   let o;try{o=JSON.parse(data.notes);}catch(e){return {order:null,reason:'noorder'};}
   if(o.offDays&&o.offDays[dk])return {order:{},reason:'offday'};
   const m={};
-  ['daifuku','bites'].forEach(cat=>Object.entries(o[cat]||{}).forEach(([name,days])=>{const q=+((days||{})[dk])||0;if(q>0){const k=cat==='bites'?PLAIN:cat+'|'+name;m[k]=(m[k]||0)+q;}}));
+  ['daifuku','bites'].forEach(cat=>Object.entries(o[cat]||{}).forEach(([name,days])=>{const q=+((days||{})[dk])||0;if(q>0&&!(cat==='daifuku'&&flavourOff['daifuku|'+name])){const k=cat==='bites'?PLAIN:cat+'|'+name;m[k]=(m[k]||0)+q;}}));
   // The Internal App orders Bites as one total per day (bitesTotal); older orders used per-flavour Bites, read above as a fallback.
   if(o.bitesTotal&&o.bitesTotal[dk]!==undefined){const q=+o.bitesTotal[dk]||0;if(q>0)m[PLAIN]=q;else delete m[PLAIN];}
   return {order:m,reason:Object.keys(m).length?'ok':'empty'};
