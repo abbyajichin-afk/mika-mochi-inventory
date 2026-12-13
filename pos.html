@@ -537,8 +537,10 @@ function updChange(){const T=cartTotals();const rec=parseFloat(pay.received);$('
 function payReady(){const T=cartTotals();if(pay.method==='cash'){const r=parseFloat(pay.received);return !isNaN(r)&&r2(r)>=T.total;}if(pay.method==='split'){const c=parseFloat(pay.received);return !isNaN(c)&&c>0&&r2(c)<T.total;}if(pay.method==='ewallet')return !!pay.wallet;return true;}
 
 let lastSale=null;
+let paying=false;
 async function confirmPay(){
-  if(!payReady())return;
+  if(paying||!cart.length||!payReady())return; // a second tap must not save an empty sale
+  paying=true;setTimeout(()=>paying=false,1500);
   const b=$('confirmPay');if(b){b.disabled=true;b.textContent='Saving...';}
   const T=cartTotals();const now=new Date();
   const rec=(pay.method==='cash'||pay.method==='split')?r2(pay.received):null;
