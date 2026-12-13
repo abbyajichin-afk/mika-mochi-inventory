@@ -725,7 +725,7 @@ async function deleteReceipt(i){
 }
 
 // ===================== HISTORY =====================
-let histDate=dateStr();
+let histDate=dateStr(),histPay='all';
 async function fetchSales(from,to){
   const {data,error}=await sb.from('mm_pos_sales').select('*').gte('sale_date',from).lte('sale_date',to).order('created_at',{ascending:false});
   const pend=getQueue().filter(s=>s.sale_date>=from&&s.sale_date<=to).map(s=>({...s,_pending:true}));
@@ -739,9 +739,21 @@ async function renderHistory(){
   const {list,error}=await fetchSales(histDate,histDate);
   const live=list.filter(s=>!s.voided);
   const tot=r2(live.reduce((a,s)=>a+(+s.total||0),0));
-  let h=`<div class="stat-grid"><div class="stat hero"><div class="v">${rm(tot)}</div><div class="l">Sales ${histDate===dateStr()?'today':histDate}</div></div><div class="stat"><div class="v">${live.length}</div><div class="l">Transactions</div></div><div class="stat"><div class="v">${list.length-live.length}</div><div class="l">Voided</div></div></div>`;
+  // Count and total per payment type, so staff can match QR against the bank app and cash against the drawer.
+  // A split sale counts in both: its cash part under Cash, its QR part under QR.
+  const P={cash:{n:0,amt:0},qr:{n:0,amt:0},split:0};
+  live.forEach(s=>{const pp=payParts(s);if(s.payment_method==='split')P.split++;
+    if(pp.cash){P.cash.n++;P.cash.amt+=pp.cash;}
+    const q=(pp.duitnow||0)+(pp.ewallet||0);if(q){P.qr.n++;P.qr.amt+=q;}});
+  const isQr=s=>s.payment_method!=='cash';const isCash=s=>s.payment_method==='cash'||s.payment_method==='split';
+  const shown=histPay==='cash'?list.filter(isCash):histPay==='qr'?list.filter(isQr):list;
+  const ordered=shown; // newest first, same order as the bank app
+  const fb=(k,l)=>`<button class="btn sm ${histPay===k?'':'outline'}" onclick="histPay='${k}';renderHistory()">${l}</button>`;
+  let h=`<div class="stat-grid"><div class="stat hero"><div class="v">${rm(tot)}</div><div class="l">Sales ${histDate===dateStr()?'today':histDate}</div></div><div class="stat"><div class="v">${live.length}</div><div class="l">Transactions</div></div><div class="stat"><div class="v">${list.length-live.length}</div><div class="l">Voided</div></div></div>
+  <div class="stat-grid" style="grid-template-columns:1fr 1fr"><div class="stat" onclick="histPay='cash';renderHistory()" style="cursor:pointer"><div class="v">${P.cash.n} · ${rm(P.cash.amt)}</div><div class="l">💵 Cash transactions</div></div><div class="stat" onclick="histPay='qr';renderHistory()" style="cursor:pointer"><div class="v">${P.qr.n} · ${rm(P.qr.amt)}</div><div class="l">🔳 QR transactions (match with bank app)</div></div></div>
+  ${P.split?`<p class="note">Includes ${P.split} Cash + QR split sale(s), counted once under Cash and once under QR.</p>`:''}`;
   if(error)h+=`<div class="card" style="color:var(--red);font-weight:700">⚠️ ${esc(error.message)}</div>`;
-  h+=`<div class="card"><div class="card-title">Receipts</div>${!list.length?'<div class="empty">No sales.</div>':list.map(s=>`<div class="list-item" onclick="viewSale('${esc(s.client_id)}')" style="cursor:pointer"><div class="li-main"><div class="li-title">${esc(s.receipt_no)} ${s.voided?'<span class="pill void">VOID</span>':''}${s._pending?' <span class="pill pending">Not sent</span>':''}</div><div class="li-meta">${timeStr(new Date(s.created_at))} · ${esc(PAY_LABELS[s.payment_method]||s.payment_method)}${s.payment_detail?' ('+esc(s.payment_detail)+')':''} · ${(s.items||[]).reduce((a,i)=>a+i.qty,0)} items · ${esc(s.staff_name||'')}${s.customer_name?' · 👤 '+esc(s.customer_name):''}</div></div><div style="font-weight:800;${s.voided?'text-decoration:line-through;color:var(--muted)':''}">${rm(s.total)}</div></div>`).join('')}</div>`;
+  h+=`<div class="card"><div class="card-title">Receipts <span style="display:flex;gap:6px">${fb('all','All')}${fb('cash','Cash')}${fb('qr','QR')}</span></div>${histPay!=='all'?`<p class="note">${histPay==='qr'?'QR':'Cash'} only, newest first (same order as the bank app). Voided sales are shown crossed out and are not counted.</p>`:''}${!ordered.length?'<div class="empty">No sales.</div>':ordered.map(s=>{const pp=payParts(s);const amt=histPay==='cash'&&s.payment_method==='split'?pp.cash:histPay==='qr'&&s.payment_method==='split'?pp.duitnow:s.total;return `<div class="list-item" onclick="viewSale('${esc(s.client_id)}')" style="cursor:pointer"><div class="li-main"><div class="li-title">${esc(s.receipt_no)} ${s.voided?'<span class="pill void">VOID</span>':''}${s._pending?' <span class="pill pending">Not sent</span>':''}</div><div class="li-meta">${timeStr(new Date(s.created_at))} · ${esc(PAY_LABELS[s.payment_method]||s.payment_method)}${s.payment_detail?' ('+esc(s.payment_detail)+')':''} · ${(s.items||[]).reduce((a,i)=>a+i.qty,0)} items · ${esc(s.staff_name||'')}${s.customer_name?' · 👤 '+esc(s.customer_name):''}</div></div><div style="font-weight:800;${s.voided?'text-decoration:line-through;color:var(--muted)':''}">${rm(amt)}${amt!==s.total?`<div class="muted" style="font-size:.7rem;font-weight:600">of ${rm(s.total)}</div>`:''}</div></div>`;}).join('')}</div>`;
   $('histBody').innerHTML=h;
   window._hist=list;
 }
