@@ -96,6 +96,7 @@ button{font-family:inherit;cursor:pointer}
 .stp{display:inline-flex;align-items:center;gap:4px}.stp button{width:34px;height:34px;border-radius:9px;border:2px solid var(--border);background:#fff;font-weight:900;font-size:1.1rem;line-height:1}.stp b{min-width:24px;text-align:center;font-size:1rem}
 .denoms{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-top:8px}.denoms .d{display:flex;align-items:center;justify-content:space-between;gap:6px;background:var(--cream);border-radius:10px;padding:6px 10px;font-weight:800}
 .denoms input{width:70px;text-align:center;border:2px solid var(--border);border-radius:8px;padding:6px 2px;font-weight:800;font-size:1rem}
+.chip.on{background:#eefaf1;border-color:var(--green-dark);color:var(--green-dark)}
 .tbl input{width:58px;text-align:center;border:2px solid var(--border);border-radius:8px;padding:5px 2px;font-weight:800;font-size:0.9rem}
 .tbl tr.sec td{font-weight:800;color:var(--pink-dark);background:var(--pink-pale);text-align:left}
 .tile.lain{border-left:4px solid var(--orange)}
@@ -275,6 +276,7 @@ button{font-family:inherit;cursor:pointer}
       <button class="chip" id="printerChip" onclick="printerChipTap()"><span class="dot" id="prDot"></span><span class="lbl" id="prLbl">Printer</span></button>
       <button class="chip hidden" id="drawerChip" onclick="manualOpenDrawer()" title="Open cash drawer">💵 <span class="lbl">Drawer</span></button>
       <button class="icon-btn" onclick="toggleFullscreen()" title="Fullscreen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/></svg></button>
+      <button class="chip" id="attChip" onclick="openAtt()">⏱ <span class="lbl" id="attLbl">Clock in</span></button>
       <button class="chip" onclick="logout()"><span id="userLbl">—</span> · Log out</button>
     </div>
   </div>
@@ -434,6 +436,7 @@ async function startApp(){
   initSeq();flushQueue();updateNet();updatePrinterChip();
   loadInv().then(err=>{if(!err){const n=_inv.filter(invLow).length;if(n)toast('⚠️ '+n+' inventory item(s) are running low','error');}loadTransfersBadge();});
   await loadStock();if(curView==='sell')drawGrid();
+  attAfterLogin();
   printerAutoReconnect();
   requestWake();
 }
@@ -879,6 +882,7 @@ async function renderClose(){
   $('view').innerHTML=`<div class="page"><div class="page-inner">
   <div class="card"><div class="row" style="align-items:flex-end"><div><label class="label">Date</label><input class="input" type="date" value="${closeDate}" onchange="closeDate=this.value;renderClose()"></div><div style="flex:0"><button class="btn outline" onclick="closeDate=dateStr();renderClose()">Today</button></div></div></div>
   <div id="closeBody"><div class="card muted">Loading...</div></div></div></div>`;
+  const attP=loadAtt(closeDate).catch(()=>({}));
   const [{list,error},cl,st,dl]=await Promise.all([fetchSales(closeDate,closeDate),sb.from('mm_pos_closings').select('*').eq('close_date',closeDate).order('created_at',{ascending:false}).limit(1),sb.from('mm_pos_stock_days').select('*').eq('stock_date',closeDate).maybeSingle(),sb.from('mm_pos_drawer_log').select('*').eq('log_date',closeDate).order('opened_at',{ascending:true})]);
   const R=summarize(list);R.drawerOpens=dl&&!dl.error?(dl.data||[]):[];
   window._closeStock=buildStockClose(st.data,paidSoldMap(list),freeMap(list));
@@ -913,6 +917,7 @@ async function renderClose(){
   ${R.free?`<div class="card"><div class="card-title">🎁 Free (tak dikira jualan) <span class="pill pending">${R.freeCount}</span></div>${Object.entries(R.free).map(([why,f])=>`<div class="line" style="background:var(--cream);font-weight:800"><span>${esc(why)}</span><b>${f.qty} item · nilai ${rm(f.value)}</b></div>`+f.list.map(({s:x,i})=>`<div class="line"><span class="muted" style="font-size:.8rem">${timeStr(new Date(x.created_at))} · ${esc(x.receipt_no)} · <b>${esc(i.free_by||x.staff_name||'')}</b>${i.free_note?' · '+esc(i.free_note):''}</span><b style="font-size:.85rem">${i.qty}× ${esc(i.name)}</b></div>`).join('')).join('')}</div>`:''}
   ${(R.voids||[]).length?`<div class="card"><div class="card-title">Voided Sales <span class="pill void">${R.voids.length}</span></div>${R.voids.map(v=>`<div class="list-item"><div class="li-main"><div class="li-title">${esc(v.receipt_no)} · ${rm(v.total)}</div><div class="li-meta">Sold ${timeStr(new Date(v.created_at))} by ${esc(v.staff_name||'-')} · Voided by <b>${esc(v.voided_by||'-')}</b>${v.voided_at?' at '+timeStr(new Date(v.voided_at)):''} · ${esc(v.void_reason||'')}</div></div></div>`).join('')}</div>`:''}
   <div class="card"><div class="card-title">Items Sold</div>${!R.items.length?'<div class="empty">None.</div>':[['daifuku','Daifuku'],['bites','Mochi Bites'],['lain','Menu lain']].map(([cat,lbl])=>{const its=R.items.filter(i=>cat==='lain'?(i.cat!=='daifuku'&&i.cat!=='bites'):i.cat===cat);return its.length?`<div class="line" style="background:var(--cream);font-weight:800"><span>${lbl}</span><b>${its.reduce((a,i)=>a+i.qty,0)} · ${rm(its.reduce((a,i)=>a+i.amount,0))}</b></div>`+its.map(i=>`<div class="line"><span>${esc(i.name)}</span><b>${i.qty} · ${rm(i.amount)}</b></div>`).join(''):'';}).join('')}</div>`;
+  h+=attCloseHtml(await attP);
   $('closeBody').innerHTML=h;updCash();updStockClose();
 }
 function freeMap(list){const m={};list.filter(s=>!s.voided).forEach(s=>(s.items||[]).forEach(i=>{if(itemFreeReason(s,i))m[i.key]=(m[i.key]||0)+i.qty;}));return m;}
@@ -987,6 +992,101 @@ async function saveClosing(){
   renderClose();
 }
 
+// ===================== CLOCK IN / JADUAL =====================
+// Attendance is kept in the shared key-value table 'schedule' (id attendance_YYYY-MM-DD) that the Jadual app also uses.
+// Clocking in ticks that staff's day in Jadual (schedule_history, week starts Monday) so payroll follows real attendance.
+let att={};
+function attKey(d){return 'attendance_'+d;}
+async function loadAtt(d){d=d||dateStr();const {data,error}=await sb.from('schedule').select('data').eq('id',attKey(d)).maybeSingle();if(error)throw error;const v=(data&&data.data)||{};if(d===dateStr())att=v;return v;}
+async function saveAttRec(uid,patch){ // read the latest first, so two staff on one tablet never overwrite each other
+  const d=dateStr();const cur=await loadAtt(d);cur[uid]={...(cur[uid]||{}),...patch};
+  const {error}=await sb.from('schedule').upsert({id:attKey(d),data:cur,updated_at:new Date().toISOString()},{onConflict:'id'});
+  if(error)throw error;att=cur;}
+function lateTxt(m){return m>=60?Math.floor(m/60)+' jam '+(m%60)+' min':m+' min';}
+function jadualMap(){return settings.jadual_map||{};}
+function lateMin(t){const st=settings.shift_start;if(!st||!/^\d{1,2}:\d{2}$/.test(st))return 0;const [h,m]=st.split(':').map(Number);const a=new Date(t),b=new Date(t);b.setHours(h,m,0,0);return Math.max(0,Math.round((a-b)/60000));}
+function mondayKey(d){const x=new Date(d+'T00:00:00');x.setDate(x.getDate()-((x.getDay()+6)%7));return dateStr(x);}
+function sundayKey(mk){const x=new Date(mk+'T00:00:00');x.setDate(x.getDate()+6);return dateStr(x);}
+async function jadualWeek(wk){const {data,error}=await sb.from('schedule_history').select('schedule_data').eq('week_start',wk);if(error)throw error;let best={};(data||[]).forEach(r=>{if(JSON.stringify(r.schedule_data||{}).length>JSON.stringify(best).length)best=r.schedule_data||{};});return {rows:(data||[]).length,best};}
+async function jadualTick(jid,d){
+  if(jid==null||jid==='')return 'nomap';
+  const wk=mondayKey(d);const day=(new Date(d+'T00:00:00').getDay()+6)%7;
+  const W=await jadualWeek(wk);const e=W.best[jid]||(W.best[jid]={});
+  if(e[day])return 'already'; // keep a tick or half-day that is already there
+  e[day]=true;const now=new Date().toISOString();
+  let res=W.rows?await sb.from('schedule_history').update({schedule_data:W.best,updated_at:now}).eq('week_start',wk):await sb.from('schedule_history').insert({week_start:wk,week_end:sundayKey(wk),schedule_data:W.best,updated_at:now});
+  if(res.error&&/updated_at/.test(res.error.message||''))res=W.rows?await sb.from('schedule_history').update({schedule_data:W.best}).eq('week_start',wk):await sb.from('schedule_history').insert({week_start:wk,week_end:sundayKey(wk),schedule_data:W.best});
+  if(res.error)throw res.error;return 'ticked';
+}
+function attStaff(){ // who shows on the clock-in list: POS staff + whoever is logged in
+  const ids=(settings.pos_staff||[]).map(String);const all=lsGet('mm_pos_users_cache',[]);
+  const list=all.filter(u=>ids.includes(String(u.id)));if(user&&!list.some(u=>String(u.id)===String(user.id)))list.push({id:user.id,name:user.name,role:user.role});
+  return list;}
+function updAttChip(){const r=user&&att[String(user.id)];const l=$('attLbl');if(!l)return;l.textContent=!r||!r.in?'Clock in':r.out?'Clocked out':'In '+timeStr(new Date(r.in));$('attChip').classList.toggle('on',!!(r&&r.in&&!r.out));}
+async function attAfterLogin(){
+  try{await loadAtt();}catch(e){return;}
+  updAttChip();
+  const r=att[String(user.id)];
+  if(!isMgr()&&(settings.pos_staff||[]).map(String).includes(String(user.id))&&!(r&&r.in))openAtt();
+}
+async function openAtt(){
+  try{await loadAtt();}catch(e){return toast('Tiada internet','error');}
+  updAttChip();
+  let roster='';
+  try{const d=dateStr();const day=(new Date(d+'T00:00:00').getDay()+6)%7;const W=await jadualWeek(mondayKey(d));const map=jadualMap();
+    const names=attStaff().filter(u=>{const j=map[String(u.id)];return j!=null&&j!==''&&W.best[j]&&W.best[j][day];}).map(u=>esc(u.name)+(W.best[map[String(u.id)]][day]==='half'?' (½)':''));
+    roster=`<p class="note" style="margin:0 0 8px">📅 Jadual hari ni: <b>${names.length?names.join(', '):'tiada / belum set'}</b></p>`;}catch(e){}
+  const rows=attStaff().map(u=>{const r=att[String(u.id)]||{};const me=String(u.id)===String(user.id);
+    return `<div class="list-item"><div class="li-main"><div class="li-title">${esc(u.name)}${me?' <span class="muted" style="font-size:.75rem">(anda)</span>':''}</div><div class="li-meta">${r.in?'Masuk '+timeStr(new Date(r.in))+(r.late?` · <b style="color:var(--red)">lewat ${lateTxt(r.late)}</b>`:''):'Belum clock in'}${r.out?' · Keluar '+timeStr(new Date(r.out)):''}</div></div>
+    ${!r.in?`<button class="btn sm green" onclick="attAct('${esc(u.id)}','in')">Clock in</button>`:!r.out?`<button class="btn sm outline" onclick="attAct('${esc(u.id)}','out')">Clock out</button>`:'<span class="pill ok">✓</span>'}</div>`;}).join('');
+  openModal(`<h2>⏱ Clock in / out <button class="x-btn" onclick="closeModal()">✕</button></h2>${roster}${rows}
+  <div id="attPinBox" style="display:none;margin-top:12px"><label class="label" id="attPinL">PIN</label><div class="row"><input class="input big-input" id="attPin" type="password" inputmode="numeric" placeholder="PIN"><button class="btn green" style="flex:0 0 auto" id="attPinGo">OK</button></div></div>
+  <p class="note">Staff lain boleh clock in kat sini guna PIN sendiri, tak payah tukar login.</p>`);
+}
+async function attAct(id,kind){
+  const u=attStaff().find(x=>String(x.id)===String(id));if(!u)return;
+  if(String(id)!==String(user.id)){ // someone else: confirm with their own PIN
+    $('attPinBox').style.display='block';$('attPinL').textContent='PIN '+u.name+' untuk clock '+kind;$('attPin').value='';$('attPin').focus();
+    $('attPinGo').onclick=async()=>{const pin=$('attPin').value.trim();if(!pin)return;
+      const {data,error}=await sb.from('mm_users').select('id').eq('id',id).eq('pin',pin).maybeSingle();
+      if(error)return toast('Tiada internet','error');if(!data)return toast('PIN salah','error');
+      await attDo(u,kind);};
+    return;}
+  await attDo(u,kind);
+}
+async function attDo(u,kind){
+  const now=new Date().toISOString();const r=att[String(u.id)]||{};
+  try{
+    if(kind==='in'){if(r.in)return toast(u.name+' dah clock in','error');await saveAttRec(String(u.id),{name:u.name,in:now,late:lateMin(now),by:user.name});}
+    else await saveAttRec(String(u.id),{out:now});
+  }catch(e){return toast('Gagal: '+e.message,'error');}
+  let msg=(kind==='in'?'✅ '+u.name+' clock in '+timeStr(new Date(now)):'👋 '+u.name+' clock out '+timeStr(new Date(now)));
+  if(kind==='in'){const late=lateMin(now);if(late)msg+=' · lewat '+lateTxt(late);
+    try{const t=await jadualTick(jadualMap()[String(u.id)],dateStr());if(t==='ticked')msg+=' · Jadual ditick';else if(t==='nomap')msg+=' · (belum dipadankan dengan Jadual)';}catch(e){msg+=' · Jadual gagal ditick';}}
+  toast(msg,'success');updAttChip();openAtt();
+}
+function attCloseHtml(A){const ids=Object.keys(A||{});if(!ids.length)return'';
+  return `<div class="card"><div class="card-title">⏱ Kehadiran</div>${ids.map(id=>{const r=A[id];const hrs=r.in&&r.out?((new Date(r.out)-new Date(r.in))/3600000).toFixed(1)+' jam':'';return `<div class="line"><span><b>${esc(r.name||'-')}</b> · ${r.in?timeStr(new Date(r.in)):'-'} → ${r.out?timeStr(new Date(r.out)):'<span style="color:var(--orange)">belum clock out</span>'}${r.late?` · <b style="color:var(--red)">lewat ${lateTxt(r.late)}</b>`:''}</span><b>${hrs}</b></div>`;}).join('')}</div>`;}
+async function loadAttSettings(){
+  const el=$('attSet');if(!el)return;
+  const [{data:emp},{data:users}]=await Promise.all([sb.from('schedule').select('data').eq('id','employees').maybeSingle(),sb.from('mm_users').select('id,name,role').eq('active',true).order('name')]);
+  const jl=((emp&&emp.data&&emp.data.list)||[]).filter(e=>e.active);const map=jadualMap();const ids=(settings.pos_staff||[]).map(String);
+  const staff=(users||[]).filter(u=>ids.includes(String(u.id)));
+  el.innerHTML=`<div class="fg"><label class="label">Waktu masuk shift cafe (untuk kira lewat)</label><input class="input" id="st_shift" type="time" value="${esc(settings.shift_start||'')}"></div>
+  <label class="label" style="margin-top:10px">Padankan staff POS dengan nama dalam app Jadual</label>
+  ${!staff.length?'<p class="note">Pilih staff POS dulu (kad POS Staff).</p>':staff.map(u=>{const cur=map[String(u.id)];const guess=cur!=null?cur:(jl.find(e=>e.name.trim().toLowerCase()===String(u.name).trim().toLowerCase())||{}).id;
+    return `<div class="stk-row"><span class="n">${esc(u.name)}</span><select class="select jmap" data-uid="${esc(u.id)}" style="max-width:200px"><option value="">— tak dipadankan —</option>${jl.map(e=>`<option value="${e.id}" ${String(guess)===String(e.id)?'selected':''}>${esc(e.name)} (${esc(e.type||'')})</option>`).join('')}</select></div>`;}).join('')}
+  <button class="btn" style="width:100%;margin-top:10px" onclick="saveAttSettings()">Save</button>
+  <p class="note">Bila staff clock in, hari tu terus ditick dalam app Jadual untuk nama yang dipadankan. Staff yang tiada dalam Jadual kena ditambah dalam app Jadual dulu.</p>`;
+}
+async function saveAttSettings(){
+  const map={};document.querySelectorAll('.jmap').forEach(s=>{if(s.value!=='')map[s.dataset.uid]=+s.value;});
+  const shift=$('st_shift').value||'';const now=new Date().toISOString();
+  const {error}=await sb.from('mm_pos_settings').upsert([{key:'jadual_map',value:map,updated_at:now},{key:'shift_start',value:shift,updated_at:now}],{onConflict:'key'});
+  if(error)return toast('Failed: '+error.message,'error');
+  settings.jadual_map=map;settings.shift_start=shift;lsSet('mm_pos_menu_cache',{menu,settings});toast('Clock in settings saved ✓','success');
+}
+
 // ===================== SETTINGS =====================
 async function renderSettings(){
   const s=settings;
@@ -1052,11 +1152,12 @@ async function renderSettings(){
     <p class="note">New cafe staff? Add them in Internal App → Setup (role Staff) first, then tick them here.</p>
   </div>
 
+  <div class="card"><div class="card-title">⏱ Clock in & Jadual</div><div id="attSet" class="muted">Loading...</div></div>
   <div class="card"><div class="card-title">Menu Items (drinks, snacks, food, other) <button class="btn sm" onclick="editItem()">+ Add</button></div>
     <div id="itemList"><div class="muted">Loading...</div></div>
   </div>
   </div></div>`;
-  loadItemList();loadBoothOptions();loadStaffList();
+  loadItemList();loadBoothOptions();loadStaffList();loadAttSettings();
 }
 async function saveSettings(){
   const ns={pos_booth_id:$('st_booth')?.value||'',daifuku_price:parseFloat($('st_dp').value)||0,bites_price:parseFloat($('st_bp').value)||0,shop_name:$('st_name').value.trim()||'Mika Mochi',shop_address:$('st_addr').value.trim(),shop_phone:$('st_phone').value.trim(),receipt_footer:$('st_foot').value.trim(),paper:parseInt($('st_paper').value)||58};
