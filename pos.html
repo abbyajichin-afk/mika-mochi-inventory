@@ -1459,7 +1459,6 @@ function custFiltered(){
   const q=custQ.trim().toLowerCase();const qd=normPhone(custQ);const need=loyaltyCfg().need;
   return _custList.filter(c=>{
     if(custFilter==='bday'&&!bdayThisMonth(c))return false;
-    if(custFilter==='promo'&&!c.marketing_ok)return false;
     if(custFilter==='reward'&&custStamps(c)<need)return false;
     if(custFilter==='inactive'&&daysSince(c.last_visit)<30)return false;
     if(!q)return true;
@@ -1468,7 +1467,7 @@ function custFiltered(){
 }
 function drawCustomers(){
   const el=$('custBody');if(!el)return;const need=loyaltyCfg().need;const ym=dateStr().slice(0,7);
-  const F=[['all','All'],['bday','🎂 Birthday this month'],['promo','✅ Promo OK'],['reward','🎁 Reward ready'],['inactive','💤 Not back 30+ days']];
+  const F=[['all','All'],['bday','🎂 Birthday this month'],['reward','🎁 Reward ready'],['inactive','💤 Not back 30+ days']];
   el.innerHTML=`<div class="stat-grid">
     <div class="stat hero"><div class="v">${_custList.length}</div><div class="l">Customers</div></div>
     <div class="stat"><div class="v">${_custList.filter(c=>(c.created_at||'').slice(0,7)===ym).length}</div><div class="l">New this month</div></div>
@@ -1478,14 +1477,14 @@ function drawCustomers(){
     <div class="row" style="align-items:center;margin-bottom:12px"><input class="input" placeholder="Search name or phone..." value="${esc(custQ)}" oninput="custQ=this.value;drawCustList()"><div style="flex:0;display:flex;gap:8px"><button class="btn" onclick="openCustForm(null,'',1)" style="white-space:nowrap">+ New</button></div></div>
     <div class="chips">${F.map(([k,l])=>`<button class="chip-f ${custFilter===k?'active':''}" onclick="custFilter='${k}';drawCustomers()">${l}</button>`).join('')}</div>
     <div class="btn-row" style="margin:0 0 6px"><button class="btn outline sm" onclick="exportCustCsv()">⬇ Export CSV</button><button class="btn outline sm" onclick="copyCustNumbers()">📋 Copy WhatsApp numbers</button><button class="btn green sm" onclick="openBlast()">💬 WhatsApp Blast</button></div>
-    <p class="note" style="margin-bottom:8px">Export and copy use the list below (current filter). For promo blasts, pick ✅ Promo OK first — only message customers who agreed.</p>
+    <p class="note" style="margin-bottom:8px">Export, copy dan WhatsApp Blast guna senarai di bawah (ikut filter sekarang).</p>
     <div id="custList"></div>
   </div>`;
   drawCustList();
 }
 function drawCustList(){
   const el=$('custList');if(!el)return;const list=custFiltered();const need=loyaltyCfg().need;
-  el.innerHTML=!list.length?'<div class="empty">No customers found.</div>':`<p class="note" style="margin:0 0 4px">${list.length} customer${list.length>1?'s':''}</p>`+list.slice(0,300).map(c=>`<div class="list-item" style="cursor:pointer" onclick="custDetail('${esc(c.id)}')"><div class="li-main"><div class="li-title">${esc(c.name||'—')} ${bdayThisMonth(c)?'🎂':''} ${c.marketing_ok?'<span class="pill ok">Promo OK</span>':''} ${custStamps(c)>=need?'<span class="pill">🎁 Reward</span>':''}</div><div class="li-meta">${esc(fmtPhone(c.phone))} · ⭐ ${custStamps(c)} pts · ${c.visits||0} visits · ${rm(c.total_spent)} · ${c.last_visit?'last '+new Date(c.last_visit).toLocaleDateString('en-GB',{day:'numeric',month:'short'}):'no visits yet'}</div></div></div>`).join('')+(list.length>300?'<p class="note">Showing first 300 — use search to narrow down.</p>':'');
+  el.innerHTML=!list.length?'<div class="empty">No customers found.</div>':`<p class="note" style="margin:0 0 4px">${list.length} customer${list.length>1?'s':''}</p>`+list.slice(0,300).map(c=>`<div class="list-item" style="cursor:pointer" onclick="custDetail('${esc(c.id)}')"><div class="li-main"><div class="li-title">${esc(c.name||'—')} ${bdayThisMonth(c)?'🎂':''}  ${custStamps(c)>=need?'<span class="pill">🎁 Reward</span>':''}</div><div class="li-meta">${esc(fmtPhone(c.phone))} · ⭐ ${custStamps(c)} pts · ${c.visits||0} visits · ${rm(c.total_spent)} · ${c.last_visit?'last '+new Date(c.last_visit).toLocaleDateString('en-GB',{day:'numeric',month:'short'}):'no visits yet'}</div></div></div>`).join('')+(list.length>300?'<p class="note">Showing first 300 — use search to narrow down.</p>':'');
 }
 async function custDetail(id){
   const c=_custList.find(x=>x.id===id);if(!c)return;const need=loyaltyCfg().need;
@@ -1493,7 +1492,6 @@ async function custDetail(id){
   <div class="stat-grid"><div class="stat"><div class="v">${custStamps(c)}</div><div class="l">Points</div></div><div class="stat"><div class="v">${c.visits||0}</div><div class="l">Visits</div></div><div class="stat"><div class="v">${rm(c.total_spent)}</div><div class="l">Total spent</div></div></div>
   <div class="line"><span>Phone</span><b>${esc(fmtPhone(c.phone))}</b></div>
   <div class="line"><span>Birthday</span><b>${c.birth_month?(c.birth_day?c.birth_day+' ':'')+MONTHS[c.birth_month-1]:'—'}${+c.birthday_claimed_year===new Date().getFullYear()?' · reward used this year':''}</b></div>
-  <div class="line"><span>Promo via WhatsApp</span><b>${c.marketing_ok?'Agreed':'No'}</b></div>
   <div class="line"><span>Last visit</span><b>${c.last_visit?new Date(c.last_visit).toLocaleString('en-GB',{day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'}):'—'}</b></div>
   <div class="line"><span>Joined</span><b>${c.created_at?new Date(c.created_at).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'}):'—'}${c.created_by?' by '+esc(c.created_by):''}</b></div>
   <div class="line"><span>Favourite</span><b id="cdFav">…</b></div>
@@ -1521,7 +1519,7 @@ async function adjustStamps(id){
 // ===================== WHATSAPP BLAST =====================
 // Sends one prepared WhatsApp message per customer from the shop's own WhatsApp: the POS opens each chat with
 // the text filled in, staff tap Send, then move to the next. Free, and no risk of a ban from bulk tools.
-// Only customers who agreed to promos (marketing_ok) are included. Progress is kept on this device so a blast can be resumed.
+// Everyone in the current filter is included (all customers agree to WhatsApp at sign-up). Progress is kept on this device so a blast can be resumed.
 const BLAST_TEMPLATES=[
   ['Promo / flavour baru','Hi {nama}! 🍡 Mika Mochi Cafe ada flavour baru minggu ni. Jom singgah cuba! Points kau sekarang: {points} pts ⭐'],
   ['Birthday','Happy birthday {nama}! 🎂 Bulan ni kau dapat FREE 1 Daifuku kat Mika Mochi Cafe. Tunjuk mesej ni kat kaunter ya 💕'],
@@ -1531,8 +1529,8 @@ let blast=null;
 function blastFill(t,c){const first=String(c.name||'').trim().split(/\s+/)[0]||'';return t.replace(/\{nama\}/gi,first||'there').replace(/\{points\}/gi,String(custStamps(c)));}
 function blastKey(){return 'mm_pos_blast';}
 function openBlast(){
-  const all=custFiltered();const list=all.filter(c=>c.marketing_ok&&normPhone(c.phone).length>=9);
-  if(!list.length)return toast(all.length?'No customers in this list agreed to promos (✅ Promo OK)':'No customers in this list','error');
+  const all=custFiltered();const list=all.filter(c=>normPhone(c.phone).length>=9);
+  if(!list.length)return toast('No customers in this list','error');
   const saved=lsGet(blastKey(),null);
   blast={ids:list.map(c=>c.id),msg:saved&&saved.msg||BLAST_TEMPLATES[0][1],sent:{},skipped:all.length-list.length};
   if(saved&&saved.msg===blast.msg)blast.sent=saved.sent||{};
@@ -1542,7 +1540,7 @@ function drawBlast(){
   const list=blast.ids.map(id=>_custList.find(c=>c.id===id)).filter(Boolean);const done=list.filter(c=>blast.sent[c.id]).length;
   const next=list.find(c=>!blast.sent[c.id]);
   openModal(`<h2>💬 WhatsApp Blast<button class="x-btn" onclick="closeModal()">✕</button></h2>
-  <p class="note">${list.length} customer (✅ Promo OK, ikut filter sekarang)${blast.skipped?` · ${blast.skipped} lagi tak setuju terima promo, tak dimasukkan`:''}.</p>
+  <p class="note">${list.length} customer (ikut filter sekarang).</p>
   <label class="label">Template</label>
   <div class="chips" style="margin-bottom:8px">${BLAST_TEMPLATES.map((t,i)=>`<button class="chip-f" onclick="blastTpl(${i})">${esc(t[0])}</button>`).join('')}</div>
   <label class="label">Mesej — {nama} = nama customer, {points} = points dia</label>
