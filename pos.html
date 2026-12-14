@@ -1326,7 +1326,6 @@ function openCustForm(id,phone,fromList){
   <div class="fg"><label class="label">Name</label><input class="input" id="cf_name" value="${esc(c.name||'')}" placeholder="e.g. Aisyah"></div></div>
   <div class="row"><div class="fg"><label class="label">Birthday — day (optional)</label><select class="select" id="cf_bd"><option value="">—</option>${Array.from({length:31},(_,i)=>`<option ${+c.birth_day===i+1?'selected':''}>${i+1}</option>`).join('')}</select></div>
   <div class="fg"><label class="label">Birthday — month</label><select class="select" id="cf_bm"><option value="">—</option>${MONTHS.map((m,i)=>`<option value="${i+1}" ${+c.birth_month===i+1?'selected':''}>${m}</option>`).join('')}</select></div></div>
-  <label class="switch"><span>Customer agrees to receive promos via WhatsApp</span><input type="checkbox" id="cf_mk" ${c.marketing_ok?'checked':''}></label>
   <div class="fg"><label class="label">Notes</label><input class="input" id="cf_notes" value="${esc(c.notes||'')}" placeholder="e.g. loves Biscoff"></div>
   <div class="btn-row"><button class="btn outline" onclick="closeModal()">Cancel</button><button class="btn" id="cf_save" onclick="saveCustomer(${id?`'${esc(id)}'`:'null'},${fromList?1:0})">Save</button></div>`);
   setTimeout(()=>$('cf_name')?.focus(),50);
@@ -1334,10 +1333,10 @@ function openCustForm(id,phone,fromList){
 async function saveCustomer(id,fromList){
   const phone=normPhone($('cf_phone').value);
   if(!/^0\d{8,10}$/.test(phone))return toast('Enter a valid phone number (e.g. 0123456789)','error');
-  const row={phone,name:$('cf_name').value.trim(),birth_day:parseInt($('cf_bd').value)||null,birth_month:parseInt($('cf_bm').value)||null,marketing_ok:$('cf_mk').checked,notes:$('cf_notes').value.trim()};
+  const row={phone,name:$('cf_name').value.trim(),birth_day:parseInt($('cf_bd').value)||null,birth_month:parseInt($('cf_bm').value)||null,notes:$('cf_notes').value.trim()};
   if(!row.name)return toast('Name is required','error');
   const b=$('cf_save');if(b){b.disabled=true;b.textContent='Saving...';}
-  const res=id?await sb.from('mm_pos_customers').update(row).eq('id',id):await sb.from('mm_pos_customers').insert({...row,created_by:user.name});
+  const res=id?await sb.from('mm_pos_customers').update(row).eq('id',id):await sb.from('mm_pos_customers').insert({...row,marketing_ok:true,created_by:user.name}) /* all customers agree to WhatsApp promos at sign-up */;
   if(res.error){if(b){b.disabled=false;b.textContent='Save';}return toast(/duplicate|unique/i.test(res.error.message||'')?'This phone number is already registered':'Failed: '+res.error.message,'error');}
   closeModal();
   if(fromList&&id){toast('Customer saved ✓','success');renderCustomers();return;}
