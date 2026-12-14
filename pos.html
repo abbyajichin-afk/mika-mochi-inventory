@@ -202,7 +202,7 @@ button{font-family:inherit;cursor:pointer}
 .pay-total{text-align:center;padding:12px 0 16px}
 .pay-total .l{font-size:0.8rem;font-weight:700;color:var(--muted)}
 .pay-total .v{font-size:2.6rem;font-weight:800;color:var(--pink-dark)}
-.method-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:16px}
+.method-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:16px}
 .method{border:2px solid var(--border);background:#fff;border-radius:var(--rs);padding:16px 8px;font-weight:800;font-size:0.95rem;display:flex;flex-direction:column;align-items:center;gap:6px;color:var(--text)}
 .method .ic{font-size:1.6rem}
 .method.active{border-color:var(--pink);background:var(--pink-pale);color:var(--pink-dark)}
@@ -291,7 +291,10 @@ const SUPABASE_ANON_KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYm
 const sb=supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY);
 
 const ROLE_LABELS={owner:'Owner',manager:'Manager',supervisor:'Supervisor',staff:'Staff'};
-const PAY_LABELS={cash:'Cash',duitnow:'QR (DuitNow / E-Wallet)',split:'Cash + QR',ewallet:'E-Wallet'};
+const PAY_LABELS={cash:'Cash',duitnow:'QR (DuitNow / E-Wallet)',split:'Cash + QR',ewallet:'E-Wallet',free:'Free'};
+// Free checkout: items leave the shop at RM0 (stock is deducted, revenue is not). Reason goes in payment_detail.
+const FREE_REASONS=['Staff makan','PR / Influencer','Giveaway','Sample / Tester / Rosak'];
+function isFree(s){return !!s&&s.payment_method==='free';}
 const PAY_KEYS=['cash','duitnow'];
 // split sale: cash part + QR part (QR part = total - cash_received)
 function payParts(s){const t=+s.total||0;if(s.payment_method==='split'){const c=r2(s.cash_received||0);return{cash:c,duitnow:r2(t-c)};}return{[s.payment_method]:t};}
@@ -535,18 +538,23 @@ function drawPay(){
     ${settings.duitnow_qr?`<div class="qr-box" style="margin-top:10px"><img src="${settings.duitnow_qr}" alt="DuitNow QR" style="width:min(220px,50vw)"></div>`:''}
     <div id="splitCheck">${q!==null?qrCheckHtml(q):''}</div>
     <p class="note">Take the cash first, then let the customer scan the QR for the balance. Tap "Received" once the QR payment comes in.</p>`;
+  }else if(m==='free'){
+    body=`<label class="label">Sebab free</label><div class="wallets" style="grid-template-columns:repeat(2,1fr)">${FREE_REASONS.map(r=>`<button class="method ${pay.freeReason===r?'active':''}" style="padding:14px" onclick="pay.freeReason=this.textContent;drawPay()">${esc(r)}</button>`).join('')}</div>
+    <div class="fg" style="margin-top:10px"><label class="label">Nota (optional, contoh nama influencer / staff)</label><input class="input" id="freeNote" value="${esc(pay.freeNote||'')}" oninput="pay.freeNote=this.value"></div>
+    <p class="note">Item ni ditolak dari stok tapi tak dikira sebagai jualan. Direkod atas nama ${esc(user.name)}.</p>`;
   }else{
     body=`<label class="label">E-Wallet</label><div class="wallets">${WALLETS.map(w=>`<button class="method ${pay.wallet===w?'active':''}" style="padding:12px" onclick="pay.wallet='${w.replace(/'/g,"\\'")}';drawPay()">${esc(w)}</button>`).join('')}</div>`;
   }
   openModal(`<h2>Payment <button class="x-btn" onclick="closeModal()">✕</button></h2>
-  <div class="pay-total"><div class="l">TOTAL${T.discount>0?' (after '+rm(T.discount)+' discount)':''}</div><div class="v">${rm(T.total)}</div></div>
+  <div class="pay-total"><div class="l">${m==='free'?'FREE · nilai '+rm(T.subtotal):'TOTAL'+(T.discount>0?' (after '+rm(T.discount)+' discount)':'')}</div><div class="v">${m==='free'?'RM 0.00':rm(T.total)}</div></div>
   <div class="method-grid">
     <button class="method ${m==='cash'?'active':''}" onclick="pay.method='cash';drawPay()"><span class="ic">💵</span>Cash</button>
     <button class="method ${m==='duitnow'?'active':''}" onclick="pay.method='duitnow';pay.qrOk=false;drawPay()"><span class="ic">🔳</span>QR<span style="font-size:.72rem;font-weight:600;color:var(--muted)">DuitNow / TNG / Grab / Shopee</span></button>
     <button class="method ${m==='split'?'active':''}" onclick="pay.method='split';pay.received='';pay.qrOk=false;drawPay()"><span class="ic">💵+🔳</span>Cash + QR<span style="font-size:.72rem;font-weight:600;color:var(--muted)">Split payment</span></button>
+    <button class="method ${m==='free'?'active':''}" onclick="pay.method='free';drawPay()"><span class="ic">🎁</span>Free<span style="font-size:.72rem;font-weight:600;color:var(--muted)">Staff / PR / Giveaway</span></button>
   </div>
   ${body}
-  <div class="btn-row"><button class="btn outline" onclick="closeModal()">Cancel</button><button class="btn green" id="confirmPay" onclick="confirmPay()" ${payReady()?'':'disabled'}>${m==='cash'?'Complete':'Received ✓'}</button></div>`,true);
+  <div class="btn-row"><button class="btn outline" onclick="closeModal()">Cancel</button><button class="btn green" id="confirmPay" onclick="confirmPay()" ${payReady()?'':'disabled'}>${m==='cash'?'Complete':m==='free'?'Simpan Free 🎁':'Received ✓'}</button></div>`,true);
   if(m==='cash'||m==='split')setTimeout(()=>$('recIn')?.focus(),50);
 }
 function chgHtml(chg){if(chg===null)return'<div class="muted" style="font-weight:700">Enter amount received</div>';if(chg<0)return`<div class="l muted" style="font-weight:700">SHORT</div><div class="v" style="color:var(--red)">${rm(-chg)}</div>`;return`<div class="l muted" style="font-weight:700">CHANGE</div><div class="v" style="color:var(--green-dark)">${rm(chg)}</div>`;}
@@ -556,7 +564,7 @@ function setRec(v){pay.received=String(v);const i=$('recIn');if(i)i.value=pay.re
 function updChange(){const T=cartTotals();const rec=parseFloat(pay.received);$('chgBox').innerHTML=chgHtml(isNaN(rec)?null:r2(rec-T.total));const b=$('confirmPay');if(b)b.disabled=!payReady();}
 // QR: staff must tick that the amount in the bank notification equals the amount due (13 Dec: 3 customers paid a different amount).
 function qrCheckHtml(amt){return `<div class="qr-check ${pay.qrOk?'ok':''}" id="qrChk"><div class="big">Customer kena bayar <b>${rm(amt)}</b></div><label><input type="checkbox" ${pay.qrOk?'checked':''} onchange="pay.qrOk=this.checked;$('qrChk').classList.toggle('ok',this.checked);const b=$('confirmPay');if(b)b.disabled=!payReady()">Saya dah semak notification: amount <u>SAMA</u> ${rm(amt)}</label></div>`;}
-function payReady(){const T=cartTotals();if(pay.method==='duitnow'&&!pay.qrOk)return false;if(pay.method==='cash'){const r=parseFloat(pay.received);return !isNaN(r)&&r2(r)>=T.total;}if(pay.method==='split'){const c=parseFloat(pay.received);return !isNaN(c)&&c>0&&r2(c)<T.total&&!!pay.qrOk;}if(pay.method==='ewallet')return !!pay.wallet;return true;}
+function payReady(){const T=cartTotals();if(pay.method==='duitnow'&&!pay.qrOk)return false;if(pay.method==='cash'){const r=parseFloat(pay.received);return !isNaN(r)&&r2(r)>=T.total;}if(pay.method==='split'){const c=parseFloat(pay.received);return !isNaN(c)&&c>0&&r2(c)<T.total&&!!pay.qrOk;}if(pay.method==='ewallet')return !!pay.wallet;if(pay.method==='free')return !!pay.freeReason;return true;}
 
 let lastSale=null;
 let paying=false;
@@ -571,15 +579,15 @@ async function confirmPay(){
     receipt_no:nextReceiptNo(now),
     sale_date:dateStr(now),
     created_at:now.toISOString(),
-    items:cart.map(c=>({key:c.key,name:c.name,cat:c.cat,price:c.price,qty:c.qty,amount:r2(c.price*c.qty)})),
-    subtotal:T.subtotal,discount:T.discount,total:T.total,
+    items:cart.map(c=>({key:c.key,name:c.name,cat:c.cat,price:c.price,qty:c.qty,amount:pay.method==='free'?0:r2(c.price*c.qty)})),
+    subtotal:T.subtotal,discount:pay.method==='free'?T.subtotal:T.discount,total:pay.method==='free'?0:T.total,
     payment_method:pay.method,
-    payment_detail:pay.method==='ewallet'?pay.wallet:null,
+    payment_detail:pay.method==='ewallet'?pay.wallet:pay.method==='free'?(pay.freeReason+((pay.freeNote||'').trim()?' · '+pay.freeNote.trim():'')):null,
     cash_received:rec,change_given:pay.method==='cash'?r2(rec-T.total):(pay.method==='split'?0:null),
     staff_id:String(user.id),staff_name:user.name,voided:false
   };
-  if(rewards.length)sale.rewards=rewardsForSale();
-  if(cust)attachCustToSale(sale);
+  if(rewards.length&&pay.method!=='free')sale.rewards=rewardsForSale();
+  if(cust&&pay.method!=='free')attachCustToSale(sale);
   queueSale(sale);
   if(sale.sale_date===stock.date){sale.items.forEach(i=>{soldToday[i.key]=(soldToday[i.key]||0)+i.qty;});ebGivenToday+=(sale.rewards||[]).filter(r=>r.type==='earlybird').length;lsSet('mm_pos_stock_cache',{stock,soldToday,ebGivenToday});}
   lastSale=sale;
@@ -593,7 +601,7 @@ async function confirmPay(){
 }
 function showDone(sale){
   openModal(`<div class="done"><div class="tick">✓</div>
-  <div style="font-weight:800;font-size:1.1rem">Sale recorded · ${esc(sale.receipt_no)}</div>
+  <div style="font-weight:800;font-size:1.1rem">${isFree(sale)?'🎁 Free recorded':'Sale recorded'} · ${esc(sale.receipt_no)}</div>
   <div class="muted" style="margin:4px 0 14px">${rm(sale.total)} · ${esc(PAY_LABELS[sale.payment_method])}${sale.payment_detail?' ('+esc(sale.payment_detail)+')':''}</div>
   ${sale.payment_method==='cash'?`<div class="muted" style="font-weight:700">CHANGE</div><div class="chg">${rm(sale.change_given)}</div>`:''}
   ${sale.payment_method==='split'?`<div class="muted" style="font-weight:700">Cash ${rm(sale.cash_received)} · QR ${rm(sale.total-sale.cash_received)}</div>`:''}
@@ -767,7 +775,7 @@ async function renderHistory(){
   live.forEach(s=>{const pp=payParts(s);if(s.payment_method==='split')P.split++;
     if(pp.cash){P.cash.n++;P.cash.amt+=pp.cash;}
     const q=(pp.duitnow||0)+(pp.ewallet||0);if(q){P.qr.n++;P.qr.amt+=q;}});
-  const isQr=s=>s.payment_method!=='cash';const isCash=s=>s.payment_method==='cash'||s.payment_method==='split';
+  const isQr=s=>s.payment_method!=='cash'&&!isFree(s);const isCash=s=>s.payment_method==='cash'||s.payment_method==='split';
   const shown=histPay==='cash'?list.filter(isCash):histPay==='qr'?list.filter(isQr):list;
   const ordered=shown; // newest first, same order as the bank app
   const fb=(k,l)=>`<button class="btn sm ${histPay===k?'':'outline'}" onclick="histPay='${k}';renderHistory()">${l}</button>`;
@@ -775,7 +783,7 @@ async function renderHistory(){
   <div class="stat-grid" style="grid-template-columns:1fr 1fr"><div class="stat" onclick="histPay='cash';renderHistory()" style="cursor:pointer"><div class="v">${P.cash.n} · ${rm(P.cash.amt)}</div><div class="l">💵 Cash transactions</div></div><div class="stat" onclick="histPay='qr';renderHistory()" style="cursor:pointer"><div class="v">${P.qr.n} · ${rm(P.qr.amt)}</div><div class="l">🔳 QR transactions (match with bank app)</div></div></div>
   ${P.split?`<p class="note">Includes ${P.split} Cash + QR split sale(s), counted once under Cash and once under QR.</p>`:''}`;
   if(error)h+=`<div class="card" style="color:var(--red);font-weight:700">⚠️ ${esc(error.message)}</div>`;
-  h+=`<div class="card"><div class="card-title">Receipts <span style="display:flex;gap:6px">${fb('all','All')}${fb('cash','Cash')}${fb('qr','QR')}</span></div>${histPay!=='all'?`<p class="note">${histPay==='qr'?'QR':'Cash'} only, newest first (same order as the bank app). Voided sales are shown crossed out and are not counted.</p>`:''}${!ordered.length?'<div class="empty">No sales.</div>':ordered.map(s=>{const pp=payParts(s);const amt=histPay==='cash'&&s.payment_method==='split'?pp.cash:histPay==='qr'&&s.payment_method==='split'?pp.duitnow:s.total;return `<div class="list-item" onclick="viewSale('${esc(s.client_id)}')" style="cursor:pointer"><div class="li-main"><div class="li-title">${esc(s.receipt_no)} ${s.voided?'<span class="pill void">VOID</span>':''}${s._pending?' <span class="pill pending">Not sent</span>':''}</div><div class="li-meta">${timeStr(new Date(s.created_at))} · ${esc(PAY_LABELS[s.payment_method]||s.payment_method)}${s.payment_detail?' ('+esc(s.payment_detail)+')':''} · ${(s.items||[]).reduce((a,i)=>a+i.qty,0)} items · ${esc(s.staff_name||'')}${s.customer_name?' · 👤 '+esc(s.customer_name):''}</div></div><div style="font-weight:800;${s.voided?'text-decoration:line-through;color:var(--muted)':''}">${rm(amt)}${amt!==s.total?`<div class="muted" style="font-size:.7rem;font-weight:600">of ${rm(s.total)}</div>`:''}</div></div>`;}).join('')}</div>`;
+  h+=`<div class="card"><div class="card-title">Receipts <span style="display:flex;gap:6px">${fb('all','All')}${fb('cash','Cash')}${fb('qr','QR')}</span></div>${histPay!=='all'?`<p class="note">${histPay==='qr'?'QR':'Cash'} only, newest first (same order as the bank app). Voided sales are shown crossed out and are not counted.</p>`:''}${!ordered.length?'<div class="empty">No sales.</div>':ordered.map(s=>{const pp=payParts(s);const amt=histPay==='cash'&&s.payment_method==='split'?pp.cash:histPay==='qr'&&s.payment_method==='split'?pp.duitnow:s.total;return `<div class="list-item" onclick="viewSale('${esc(s.client_id)}')" style="cursor:pointer"><div class="li-main"><div class="li-title">${esc(s.receipt_no)} ${s.voided?'<span class="pill void">VOID</span>':''}${isFree(s)?' <span class="pill pending">🎁 FREE</span>':''}${s._pending?' <span class="pill pending">Not sent</span>':''}</div><div class="li-meta">${timeStr(new Date(s.created_at))} · ${esc(PAY_LABELS[s.payment_method]||s.payment_method)}${s.payment_detail?' ('+esc(s.payment_detail)+')':''} · ${(s.items||[]).reduce((a,i)=>a+i.qty,0)} items · ${esc(s.staff_name||'')}${s.customer_name?' · 👤 '+esc(s.customer_name):''}</div></div><div style="font-weight:800;${s.voided?'text-decoration:line-through;color:var(--muted)':''}">${rm(amt)}${amt!==s.total?`<div class="muted" style="font-size:.7rem;font-weight:600">of ${rm(s.total)}</div>`:''}</div></div>`;}).join('')}</div>`;
   $('histBody').innerHTML=h;
   window._hist=list;
 }
@@ -827,7 +835,7 @@ async function renderClose(){
   <div id="closeBody"><div class="card muted">Loading...</div></div></div></div>`;
   const [{list,error},cl,st,dl]=await Promise.all([fetchSales(closeDate,closeDate),sb.from('mm_pos_closings').select('*').eq('close_date',closeDate).order('created_at',{ascending:false}).limit(1),sb.from('mm_pos_stock_days').select('*').eq('stock_date',closeDate).maybeSingle(),sb.from('mm_pos_drawer_log').select('*').eq('log_date',closeDate).order('opened_at',{ascending:true})]);
   const R=summarize(list);R.drawerOpens=dl&&!dl.error?(dl.data||[]):[];
-  window._closeStock=buildStockClose(st.data,soldMap(list));
+  window._closeStock=buildStockClose(st.data,paidSoldMap(list),freeMap(list));
   const prev=cl.data&&cl.data[0];
   window._closeSum=R;
   let h='';
@@ -856,15 +864,18 @@ async function renderClose(){
   ${prev?`<p class="note">Last saved by ${esc(prev.staff_name)} on ${new Date(prev.created_at).toLocaleString('en-GB')}</p>`:''}
   </div></div>
   ${R.drawerOpens.length?`<div class="card"><div class="card-title">💵 Drawer opened without a sale <span class="pill pending">${R.drawerOpens.length}</span></div>${R.drawerOpens.map(d=>`<div class="line"><span>${timeStr(new Date(d.opened_at))} · <b>${esc(d.staff_name||'-')}</b></span><span class="muted">${esc(d.reason||'')}</span></div>`).join('')}</div>`:''}
+  ${R.free?`<div class="card"><div class="card-title">🎁 Free (tak dikira jualan) <span class="pill pending">${R.freeCount}</span></div>${Object.entries(R.free).map(([why,f])=>`<div class="line" style="background:var(--cream);font-weight:800"><span>${esc(why)}</span><b>${f.qty} item · nilai ${rm(f.value)}</b></div>`+f.list.map(x=>`<div class="line"><span class="muted" style="font-size:.8rem">${timeStr(new Date(x.created_at))} · ${esc(x.receipt_no)} · ${esc(x.staff_name||'')}${String(x.payment_detail||'').includes(' · ')?' · '+esc(String(x.payment_detail).split(' · ').slice(1).join(' · ')):''}<br>${(x.items||[]).map(i=>i.qty+'× '+esc(i.name)).join(', ')}</span></div>`).join('')).join('')}</div>`:''}
   ${(R.voids||[]).length?`<div class="card"><div class="card-title">Voided Sales <span class="pill void">${R.voids.length}</span></div>${R.voids.map(v=>`<div class="list-item"><div class="li-main"><div class="li-title">${esc(v.receipt_no)} · ${rm(v.total)}</div><div class="li-meta">Sold ${timeStr(new Date(v.created_at))} by ${esc(v.staff_name||'-')} · Voided by <b>${esc(v.voided_by||'-')}</b>${v.voided_at?' at '+timeStr(new Date(v.voided_at)):''} · ${esc(v.void_reason||'')}</div></div></div>`).join('')}</div>`:''}
   <div class="card"><div class="card-title">Items Sold</div>${!R.items.length?'<div class="empty">None.</div>':[['daifuku','Daifuku'],['bites','Mochi Bites'],['lain','Menu lain']].map(([cat,lbl])=>{const its=R.items.filter(i=>cat==='lain'?(i.cat!=='daifuku'&&i.cat!=='bites'):i.cat===cat);return its.length?`<div class="line" style="background:var(--cream);font-weight:800"><span>${lbl}</span><b>${its.reduce((a,i)=>a+i.qty,0)} · ${rm(its.reduce((a,i)=>a+i.amount,0))}</b></div>`+its.map(i=>`<div class="line"><span>${esc(i.name)}</span><b>${i.qty} · ${rm(i.amount)}</b></div>`).join(''):'';}).join('')}</div>`;
   $('closeBody').innerHTML=h;updCash();updStockClose();
 }
-function buildStockClose(row,sold){
+function freeMap(list){const m={};list.filter(s=>!s.voided&&isFree(s)).forEach(s=>(s.items||[]).forEach(i=>{m[i.key]=(m[i.key]||0)+i.qty;}));return m;}
+function paidSoldMap(list){return soldMap(list.filter(s=>!isFree(s)));}
+function buildStockClose(row,sold,free){
   if(!row||!(row.receipts||[]).length)return null;
-  const rec=plainize(sumReceipts(row.receipts));sold=plainize(sold);const keys=[...new Set([...Object.keys(rec),...Object.keys(sold).filter(k=>!k.startsWith('lain|'))])];
+  const rec=plainize(sumReceipts(row.receipts));sold=plainize(sold);free=plainize(free||{});const keys=[...new Set([...Object.keys(rec),...Object.keys(sold).filter(k=>!k.startsWith('lain|')),...Object.keys(free).filter(k=>!k.startsWith('lain|'))])];
   const hasSaved=!!row.closed||(row.discard&&Object.keys(row.discard).length);/* a saved 'all sold out' has an empty discard, so trust the closed flag */const dis=plainize(row.discard),con=plainize(row.consume);
-  const rows=keys.map(k=>{const r=rec[k]||0,so=sold[k]||0,left=r-so;return{k,name:keyName(k),cat:k.split('|')[0],rec:r,sold:so,left,buang:hasSaved?(dis[k]||0):Math.max(0,left),makan:hasSaved?(con[k]||0):0};});
+  const rows=keys.map(k=>{const r=rec[k]||0,so=sold[k]||0,fr=free[k]||0,left=r-so-fr;return{k,name:keyName(k),cat:k.split('|')[0],rec:r,sold:so,free:fr,left,buang:hasSaved?(dis[k]||0):Math.max(0,left),makan:hasSaved?(con[k]||0):0};});
   rows.sort((a,b)=>a.cat===b.cat?0:a.cat==='daifuku'?-1:1);
   return {row,rows,saved:!!row.closed};
 }
@@ -873,10 +884,10 @@ function stockCloseHtml(){
   if(!S)return `<div class="card"><div class="card-title">Stock & Wastage</div><div class="note">No stock received on this date, so stock is not tracked. Use the Stock In tab when stock arrives.</div></div>`;
   return `<div class="card"><div class="card-title">Stock & Wastage <span class="muted" style="font-size:.75rem;font-weight:600">${S.saved?'✓ saved':'All leftovers are discarded at end of day'}</span></div>
   <div class="btn-row" style="margin:0 0 10px"><button class="btn outline" onclick="allSoldOut()">✅ Semua sold out (Discard 0)</button></div>
-  <div style="overflow-x:auto"><table class="tbl"><tr><th>Flavour</th><th>In</th><th>Sold</th><th>Left</th><th>Discard</th><th>Giveaway/<br>Sample</th><th>Diff</th></tr>
-  ${['daifuku','bites'].map(cat=>{const rs=S.rows.filter(r=>r.cat===cat);if(!rs.length)return'';return`<tr class="sec"><td colspan="7">${cat==='daifuku'?'Daifuku (pcs)':'Mochi Bites — plain (pack)'}</td></tr>`+rs.map(r=>{const i=S.rows.indexOf(r);return`<tr><td>${esc(r.name)}</td><td>${r.rec}</td><td>${r.sold}</td><td><b>${r.left}</b></td><td>${stp(i,'buang')}</td><td>${stp(i,'makan')}</td><td id="bz${i}"></td></tr>`;}).join('');}).join('')}
+  <div style="overflow-x:auto"><table class="tbl"><tr><th>Flavour</th><th>In</th><th>Sold</th><th>Free<br>(POS)</th><th>Left</th><th>Discard</th><th>Lain-lain<br>(tak key in)</th><th>Diff</th></tr>
+  ${['daifuku','bites'].map(cat=>{const rs=S.rows.filter(r=>r.cat===cat);if(!rs.length)return'';return`<tr class="sec"><td colspan="8">${cat==='daifuku'?'Daifuku (pcs)':'Mochi Bites — plain (pack)'}</td></tr>`+rs.map(r=>{const i=S.rows.indexOf(r);return`<tr><td>${esc(r.name)}</td><td>${r.rec}</td><td>${r.sold}</td><td>${r.free||''}</td><td><b>${r.left}</b></td><td>${stp(i,'buang')}</td><td>${stp(i,'makan')}</td><td id="bz${i}"></td></tr>`;}).join('');}).join('')}
   </table></div><div id="stkCloseSum" style="margin-top:10px"></div>
-  <p class="note">Left = In − Sold. A non-zero Diff means an unrecorded sale, a wrong flavour tapped, or a miscount.</p></div>`;
+  <p class="note">Left = In − Sold − Free. Free (POS) = staff makan / PR / giveaway / sample yang ditekan masa checkout. Lain-lain = yang terlepas key in. Diff bukan 0 bermaksud jualan tak direkod, salah tekan perisa, atau salah kira.</p></div>`;
 }
 function stp(i,f){const v=window._closeStock.rows[i][f];return `<span class="stp"><button onclick="stpAdd(${i},'${f}',-1)">−</button><b id="st_${f}${i}">${v}</b><button onclick="stpAdd(${i},'${f}',1)">+</button></span>`;}
 function stpAdd(i,f,d){const r=window._closeStock.rows[i];r[f]=Math.max(0,(r[f]||0)+d);const el=$('st_'+f+i);if(el)el.textContent=r[f];updStockClose();}
@@ -898,6 +909,7 @@ function summarize(list){
   list.forEach(s=>{
     if(s._pending)R.pending++;
     if(s.voided){R.voidCount++;R.voidAmt+=+s.total||0;(R.voids=R.voids||[]).push(s);return;}
+    if(isFree(s)){const why=String(s.payment_detail||'Free').split(' · ')[0];const f=(R.free=R.free||{})[why]||(R.free[why]={qty:0,value:0,list:[]});(s.items||[]).forEach(i=>{f.qty+=i.qty;f.value+=(+i.price||0)*i.qty;});f.list.push(s);R.freeCount=(R.freeCount||0)+1;return;}
     R.count++;R.total+=+s.total||0;R.discount+=+s.discount||0;
     (s.rewards||[]).forEach(r=>{R.rewardAmt=(R.rewardAmt||0)+(+r.amount||0);R.rewardCount=(R.rewardCount||0)+1;if(r.type==='earlybird'){const k=r.cat==='daifuku'?'Daifuku':r.cat==='bites'?'Mochi Bites':(r.item||'Freebie');(R.eb=R.eb||{})[k]=(R.eb[k]||0)+1;}});
     if(s.customer_id){R.custSales=(R.custSales||0)+1;(R.custSet=R.custSet||new Set()).add(s.customer_id);}
@@ -1223,6 +1235,7 @@ function printSummary(){
     ...[...PAY_KEYS,...(R.byPay.ewallet?['ewallet']:[])].map(k=>({t:padLR(k==='duitnow'?'QR':PAY_LABELS[k],(R.byPay[k]||0).toFixed(2))})),
     ...(R.discount>0?[{t:padLR('Discount',R.discount.toFixed(2))}]:[]),
     ...(R.rewardCount?[{t:padLR('Free Daifuku ('+R.rewardCount+')',R.rewardAmt.toFixed(2))}]:[]),
+    ...(R.free?[{t:'FREE (not sales)',b:1},...Object.entries(R.free).map(([w,f])=>({t:padLR(' '+w.slice(0,W()-8),String(f.qty))})),{t:''}]:[]),
     ...(R.voidCount?[{t:padLR('Void ('+R.voidCount+')',R.voidAmt.toFixed(2))},...(R.voids||[]).map(v=>({t:'  '+v.receipt_no+' by '+(v.voided_by||'-')}))]:[]),
     {t:padLR('TOTAL','RM '+R.total.toFixed(2),Math.floor(W()/2)),big:1,b:1},{t:dash()},
     {t:padLR('Float',c.fl.toFixed(2))},{t:padLR('Expected cash',c.expected.toFixed(2))},
@@ -1445,7 +1458,7 @@ async function custDetail(id){
   list.filter(s=>!s.voided).forEach(s=>(s.items||[]).forEach(i=>{if(i.cat!=='lain')fav[i.name]=(fav[i.name]||0)+i.qty;}));
   const top=Object.entries(fav).sort((a,b)=>b[1]-a[1]).slice(0,3);
   if($('cdFav'))$('cdFav').textContent=top.length?top.map(([n,q])=>n+' ('+q+')').join(', '):'—';
-  if($('cdSales'))$('cdSales').innerHTML=!list.length?'<div class="empty" style="padding:12px">No purchases yet.</div>':list.map(s=>`<div class="line"><span>${new Date(s.created_at).toLocaleDateString('en-GB',{day:'numeric',month:'short'})} · ${esc(s.receipt_no)} ${s.voided?'<span class="pill void">VOID</span>':''}<br><span class="muted" style="font-size:.76rem">${(s.items||[]).map(i=>i.qty+'× '+esc(i.name)).join(', ')}${(s.rewards||[]).length?' · 🎁 reward used':''}</span></span><b style="${s.voided?'text-decoration:line-through;color:var(--muted)':''}">${rm(s.total)}</b></div>`).join('');
+  if($('cdSales'))$('cdSales').innerHTML=!list.length?'<div class="empty" style="padding:12px">No purchases yet.</div>':list.map(s=>`<div class="line"><span>${new Date(s.created_at).toLocaleDateString('en-GB',{day:'numeric',month:'short'})} · ${esc(s.receipt_no)} ${s.voided?'<span class="pill void">VOID</span>':''}${isFree(s)?' <span class="pill pending">🎁 FREE</span>':''}<br><span class="muted" style="font-size:.76rem">${(s.items||[]).map(i=>i.qty+'× '+esc(i.name)).join(', ')}${(s.rewards||[]).length?' · 🎁 reward used':''}</span></span><b style="${s.voided?'text-decoration:line-through;color:var(--muted)':''}">${rm(s.total)}</b></div>`).join('');
 }
 async function adjustStamps(id){
   const c=_custList.find(x=>x.id===id);if(!c)return;const now=custStamps(c);
