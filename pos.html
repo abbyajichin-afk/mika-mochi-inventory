@@ -1258,7 +1258,7 @@ function stampsEarned(items,rw,total){return Math.max(0,Math.floor((+total||0)*l
 
 function drawCustBar(){
   const el=$('custBar');if(!el)return;
-  if(!cust){el.innerHTML=`<button class="cust-add" onclick="openCustomer()">👤 Add customer (phone no.)</button>`;return;}
+  if(!cust){el.innerHTML=`<div style="display:flex;gap:8px"><button class="cust-add" style="flex:1" onclick="openCustomer()">🔍 Cari customer</button><button class="cust-add" style="flex:1" onclick="openCustForm(null,'')">➕ Daftar baru</button></div>`;return;}
   if(!pointsReady()){el.innerHTML=`<div class="cust-card"><div class="cust-top"><div><b>${esc(cust.name||'Customer')}</b> <span class="muted">${esc(fmtPhone(cust.phone))}</span>${bdayThisMonth(cust)?' 🎂':''}</div><button class="x-btn" style="width:28px;height:28px;font-size:.85rem" onclick="detachCustomer()" title="Remove customer">✕</button></div><div class="note">⏳ Mika Points are being set up — points start soon.</div><div class="cust-actions">${bdayAvailable(cust)&&!rewards.some(r=>r.type==='birthday')?`<button class="btn sm" onclick="addReward('birthday')">🎂 Birthday free Daifuku</button>`:''}</div></div>`;return;}
   const L=loyaltyCfg();const avail=custStamps(cust)-rewards.reduce((a,r)=>a+(r.stamps||0),0);
   const next=L.catalog.filter(c=>+c.pts>avail).sort((a,b)=>a.pts-b.pts)[0];
@@ -1291,20 +1291,28 @@ function removeReward(i){rewards.splice(i,1);drawCart();}
 // --- lookup & register ---
 function openCustomer(){
   openModal(`<h2>Customer <button class="x-btn" onclick="closeModal()">✕</button></h2>
-  <div class="fg"><label class="label">Phone number</label><input class="input big-input" id="custPhone" type="tel" inputmode="tel" placeholder="012 345 6789" oninput="custSearchDeb()" autocomplete="off"></div>
-  <div id="custRes"><p class="note">Type at least 4 digits to search.</p></div>`);
+  <div class="fg"><label class="label">No. telefon atau nama</label><input class="input big-input" id="custPhone" placeholder="0123456789 / Aisyah" oninput="custSearchDeb()" autocomplete="off"></div>
+  <div id="custRes"><p class="note">Taip sekurang-kurangnya 4 nombor, atau 2 huruf nama.</p></div>
+  <button class="btn green" style="width:100%;margin-top:10px" onclick="openCustForm(null,normPhone($('custPhone').value))">➕ Daftar customer baru</button>`);
   setTimeout(()=>$('custPhone')?.focus(),50);
 }
 let _cst;function custSearchDeb(){clearTimeout(_cst);_cst=setTimeout(custSearch,250);}
 async function custSearch(){
-  const el=$('custRes');if(!el)return;const d=normPhone($('custPhone')?.value);
-  if(d.length<4){el.innerHTML='<p class="note">Type at least 4 digits to search.</p>';return;}
-  const {data,error}=await sb.from('mm_pos_customers').select('*').ilike('phone','%'+d+'%').order('last_visit',{ascending:false,nullsFirst:false}).limit(6);
+  const el=$('custRes');if(!el)return;const raw=($('custPhone')?.value||'').trim();const byName=/[a-z]/i.test(raw);const d=byName?'':normPhone(raw);
+  if(byName?raw.length<2:d.length<4){el.innerHTML='<p class="note">Taip sekurang-kurangnya 4 nombor, atau 2 huruf nama.</p>';return;}
+  const q=sb.from('mm_pos_customers').select('*');
+  const {data,error}=await (byName?q.ilike('name','%'+raw.replace(/[%_,()]/g,'')+'%'):q.ilike('phone','%'+d+'%')).order('last_visit',{ascending:false,nullsFirst:false}).limit(6);
   if(error){el.innerHTML=`<p class="note" style="color:var(--red)">${/mm_pos_customers/.test(error.message||'')?'Customer table missing — run the CRM SQL first.':(navigator.onLine?esc(error.message):'Customer lookup needs internet.')}</p>`;return;}
   window._custRes=data||[];const L=loyaltyCfg();
   const exact=window._custRes.some(c=>normPhone(c.phone)===d);
   el.innerHTML=window._custRes.map((c,i)=>`<div class="list-item" style="cursor:pointer" onclick="attachCustomer(${i})"><div class="li-main"><div class="li-title">${esc(c.name||'—')} ${bdayThisMonth(c)?'🎂':''}</div><div class="li-meta">${esc(fmtPhone(c.phone))} · ⭐ ${custStamps(c)} pts · ${c.visits||0} visits</div></div><span class="btn sm">Select</span></div>`).join('')
-    +(exact?'':(d.length>=10?`<button class="btn green" style="width:100%;margin-top:10px" onclick="openCustForm(null,'${d}')">+ Register new customer ${esc(fmtPhone(d))}</button>`:'<p class="note">Not found? Type the full number to register.</p>'));
+    +(window._custRes.length?'':'<p class="note">Tak jumpa. Tekan "Daftar customer baru" di bawah.</p>');
+}
+function useCustomer(c){
+  cust=c;rewards=[];
+  toast('👤 '+(c.name||'Customer')+' dah masuk dalam sale'+(cart.length?'':' seterusnya'),'success');
+  if(curView!=='sell')go('sell');else drawCart();
+  if(c.id&&bdayAvailable(c))setTimeout(()=>toast('🎂 Birthday month! A free Daifuku is available','success'),1800);
 }
 function attachCustomer(i){
   cust=(window._custRes||[])[i];if(!cust)return;rewards=[];closeModal();drawCart();
@@ -1331,11 +1339,11 @@ async function saveCustomer(id,fromList){
   const b=$('cf_save');if(b){b.disabled=true;b.textContent='Saving...';}
   const res=id?await sb.from('mm_pos_customers').update(row).eq('id',id):await sb.from('mm_pos_customers').insert({...row,created_by:user.name});
   if(res.error){if(b){b.disabled=false;b.textContent='Save';}return toast(/duplicate|unique/i.test(res.error.message||'')?'This phone number is already registered':'Failed: '+res.error.message,'error');}
-  toast('Customer saved ✓','success');closeModal();
-  if(fromList){renderCustomers();return;}
+  closeModal();
+  if(fromList&&id){toast('Customer saved ✓','success');renderCustomers();return;}
+  // New customer: attach straight to the sale, so staff don't have to search for them again.
   const {data}=await sb.from('mm_pos_customers').select('*').eq('phone',phone).maybeSingle();
-  cust=data||{...row,id:null};rewards=[];drawCart();
-  if(cust.id&&bdayAvailable(cust))toast('🎂 Birthday month! A free Daifuku is available','success');
+  useCustomer(data||{...row,id:null});
 }
 
 // --- link a sale to the customer; update points via a queue (works offline) ---
@@ -1431,6 +1439,7 @@ async function custDetail(id){
   <div class="line"><span>Favourite</span><b id="cdFav">…</b></div>
   ${c.notes?`<p class="note" style="white-space:pre-line">${esc(c.notes)}</p>`:''}
   <div style="font-weight:800;margin:14px 0 4px">Recent purchases</div><div id="cdSales" class="muted">Loading...</div>
+  <button class="btn" style="width:100%;margin-top:12px" onclick="closeModal();useCustomer(_custList.find(x=>x.id==='${esc(c.id)}'))">🛒 Guna untuk sale</button>
   <div class="btn-row"><a class="btn green" style="text-align:center;text-decoration:none" href="https://wa.me/${waPhone(c.phone)}" target="_blank" rel="noopener">WhatsApp</a><button class="btn outline" onclick="openCustForm('${esc(c.id)}','',1)">Edit</button>${isMgr()?`<button class="btn outline" onclick="adjustStamps('${esc(c.id)}')">Adjust points</button>`:''}</div>`,true);
   const {data}=await sb.from('mm_pos_sales').select('*').eq('customer_id',id).order('created_at',{ascending:false}).limit(15);
   const list=data||[];const fav={};
