@@ -84,6 +84,18 @@ button{font-family:inherit;cursor:pointer}
 .tbl th{text-align:right;font-size:0.7rem;color:var(--muted);font-weight:800;padding:6px 4px;border-bottom:2px solid var(--border)}
 .tbl th:first-child,.tbl td:first-child{text-align:left}
 .tbl td{text-align:right;padding:6px 4px;border-bottom:1px solid var(--border)}
+.qr-check{margin-top:12px;border:3px solid var(--orange);background:#fff7ec;border-radius:var(--rs);padding:12px 14px}
+.qr-check .big{font-size:1.05rem;font-weight:800;margin-bottom:8px}.qr-check .big b{font-size:1.5rem;color:var(--pink-dark)}
+.qr-check label{display:flex;gap:10px;align-items:center;font-weight:700;font-size:.92rem;cursor:pointer}
+.qr-check input{width:26px;height:26px;flex:none;accent-color:var(--green-dark)}
+.qr-check.ok{border-color:var(--green-dark);background:#eefaf1}
+.stock-warn{margin:0 0 10px;background:#fdecec;border:2px solid var(--red);color:var(--red);border-radius:var(--rs);padding:10px 14px;font-weight:800;display:flex;gap:10px;align-items:center;justify-content:space-between}
+.stock-warn button{background:var(--red);color:#fff;border:0;border-radius:10px;padding:8px 14px;font-weight:800;white-space:nowrap}
+.tile.out{opacity:.55;filter:grayscale(1)}
+.tile.out.armed{opacity:1;filter:none;outline:3px solid var(--orange)}
+.stp{display:inline-flex;align-items:center;gap:4px}.stp button{width:34px;height:34px;border-radius:9px;border:2px solid var(--border);background:#fff;font-weight:900;font-size:1.1rem;line-height:1}.stp b{min-width:24px;text-align:center;font-size:1rem}
+.denoms{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-top:8px}.denoms .d{display:flex;align-items:center;justify-content:space-between;gap:6px;background:var(--cream);border-radius:10px;padding:6px 10px;font-weight:800}
+.denoms input{width:70px;text-align:center;border:2px solid var(--border);border-radius:8px;padding:6px 2px;font-weight:800;font-size:1rem}
 .tbl input{width:58px;text-align:center;border:2px solid var(--border);border-radius:8px;padding:5px 2px;font-weight:800;font-size:0.9rem}
 .tbl tr.sec td{font-weight:800;color:var(--pink-dark);background:var(--pink-pale);text-align:left}
 .tile.lain{border-left:4px solid var(--orange)}
@@ -296,7 +308,7 @@ let settings={...DEFAULT_SETTINGS};
 let cart=[];            // {key,name,cat,price,qty}
 let discount=0;
 let curCat='daifuku',search='',curView='sell';
-let pay={method:'cash',received:'',wallet:''};
+let pay={method:'cash',received:'',wallet:'',qrOk:false};
 
 // ===================== HELPERS =====================
 const $=id=>document.getElementById(id);
@@ -423,6 +435,7 @@ function renderSell(){
       ${lainCatButtons()}
       <input class="search" id="searchBox" placeholder="Search..." value="${esc(search)}" oninput="search=this.value;drawGrid()">
     </div>
+    <div id="stockWarn"></div>
     <div class="grid" id="grid"></div>
   </div>
   <div class="cart-pane" id="cartPane">
@@ -449,12 +462,18 @@ function drawGrid(){
   const tiles=tilesFor(curCat);
   if(!tiles.length){g.innerHTML=`<div class="empty">${curCat.startsWith('lain')?(search?'No item found.':(isMgr()?'No items yet. Add them in Settings → Other Items.':'No items yet.')):'No flavour found.'}</div>`;return;}
   const track=stockTracking();
+  const sw=$('stockWarn');if(sw)sw.innerHTML=track||!stock.date?'':`<div class="stock-warn"><span>⚠️ Stock In hari ni belum dibuat. Stok tak dikira.</span><button onclick="go('stock')">Buat Stock In</button></div>`;
   g.innerHTML=tiles.map(t=>{const inCart=cart.find(c=>c.key===t.key);const left=track&&t.cat!=='lain'?stockLeft(t.key):null;const out=left!==null&&left<=0;
-    return`<button class="tile ${t.cat} ${out?'out':''}" data-key="${esc(t.key)}" onclick="addItem(this.dataset.key)">${inCart?`<span class="t-badge">${inCart.qty}</span>`:''}<span class="t-name">${esc(t.name)}</span><span class="t-price">${rm(t.price)}${left!==null?` · <span class="t-stock ${left>0&&left<=3?'low':''}">${out?(left<0?'Over '+(-left):'Sold out'):left+' left'}</span>`:''}</span></button>`;}).join('');
+    return`<button class="tile ${t.cat} ${out?'out':''} ${out&&armedKey===t.key?'armed':''}" data-key="${esc(t.key)}" onclick="addItem(this.dataset.key)">${inCart?`<span class="t-badge">${inCart.qty}</span>`:''}<span class="t-name">${esc(t.name)}</span><span class="t-price">${rm(t.price)}${left!==null?` · <span class="t-stock ${left>0&&left<=3?'low':''}">${out?(left<0?'Over '+(-left):'Sold out'):left+' left'}</span>`:''}</span></button>`;}).join('');
 }
 function findTile(key){const [cat]=key.split('|');return tilesFor(cat).find(t=>t.key===key)||[...tilesFor('daifuku'),...tilesFor('bites'),...tilesFor('lain')].find(t=>t.key===key);}
+// A sold-out tile needs a second tap within 4 seconds, so a wrong flavour is not added by accident.
+let armedKey=null,armedAt=0;
 function addItem(key){
-  if(stockTracking()&&!key.startsWith('lain|')&&stockLeft(key)<=0){toast('⚠️ '+(key.startsWith('bites|')?'Bites Plain':key.split('|')[1])+' is out of stock in the system','error');}
+  if(stockTracking()&&!key.startsWith('lain|')&&stockLeft(key)<=0){
+    const nm=key.startsWith('bites|')?'Bites Plain':key.split('|')[1];
+    if(armedKey!==key||Date.now()-armedAt>4000){armedKey=key;armedAt=Date.now();toast('⚠️ '+nm+' dah habis dalam sistem. Betul ke perisa ni? Tekan sekali lagi untuk tambah.','error');drawGrid();setTimeout(()=>{if(armedKey===key&&Date.now()-armedAt>=4000){armedKey=null;drawGrid();}},4100);return;}
+    armedKey=null;}
   const ex=cart.find(c=>c.key===key);
   if(ex)ex.qty++;else{const t=findTile(key);if(!t)return;cart.push({key:t.key,name:t.name,cat:t.cat,sub:t.sub,lc:t.lc,price:t.price,qty:1});}
   if(navigator.vibrate)navigator.vibrate(12);
@@ -490,7 +509,7 @@ function openDiscount(){
 // ===================== PAYMENT =====================
 function openPay(){
   if(!cart.length)return;
-  pay={method:'cash',received:'',wallet:''};
+  pay={method:'cash',received:'',wallet:'',qrOk:false};
   drawPay();
 }
 function drawPay(){
@@ -505,8 +524,8 @@ function drawPay(){
     <div class="quick">${notes.map((v,i)=>`<button onclick="setRec(${v})">${i===0?'Exact':'RM'+v}</button>`).join('')}<button onclick="setRec('')">Clear</button></div>
     <div class="change-box" id="chgBox">${chgHtml(chg)}</div>`;
   }else if(m==='duitnow'){
-    body=settings.duitnow_qr?`<div class="qr-box"><img src="${settings.duitnow_qr}" alt="DuitNow QR"><p class="note">Customers can scan with any banking or e-wallet app (TNG, GrabPay, ShopeePay, Boost). Tap "Received" once you see the payment notification.</p></div>`
-      :`<div class="change-box"><b>QR not uploaded yet.</b><p class="note">${isMgr()?'Go to Settings → DuitNow QR to upload the shop QR image.':'Ask the owner to upload the QR in Settings.'} You can use the printed QR at the counter for now.</p></div>`;
+    body=qrCheckHtml(T.total)+(settings.duitnow_qr?`<div class="qr-box"><img src="${settings.duitnow_qr}" alt="DuitNow QR"><p class="note">Customers can scan with any banking or e-wallet app (TNG, GrabPay, ShopeePay, Boost). Tap "Received" once you see the payment notification.</p></div>`
+      :`<div class="change-box"><b>QR not uploaded yet.</b><p class="note">${isMgr()?'Go to Settings → DuitNow QR to upload the shop QR image.':'Ask the owner to upload the QR in Settings.'} You can use the printed QR at the counter for now.</p></div>`);
   }else if(m==='split'){
     const c=parseFloat(pay.received);const ok=!isNaN(c)&&c>0&&r2(c)<T.total;const q=ok?r2(T.total-c):null;
     body=`<label class="label">Cash portion (RM)</label>
@@ -514,6 +533,7 @@ function drawPay(){
     <div class="quick" style="grid-template-columns:repeat(4,1fr)">${[5,10,20,50].filter(v=>v<T.total).map(v=>`<button onclick="pay.received='${v}';$('recIn').value='${v}';updSplit()">RM${v}</button>`).join('')}</div>
     <div class="change-box" id="splitBox">${splitHtml(q)}</div>
     ${settings.duitnow_qr?`<div class="qr-box" style="margin-top:10px"><img src="${settings.duitnow_qr}" alt="DuitNow QR" style="width:min(220px,50vw)"></div>`:''}
+    <div id="splitCheck">${q!==null?qrCheckHtml(q):''}</div>
     <p class="note">Take the cash first, then let the customer scan the QR for the balance. Tap "Received" once the QR payment comes in.</p>`;
   }else{
     body=`<label class="label">E-Wallet</label><div class="wallets">${WALLETS.map(w=>`<button class="method ${pay.wallet===w?'active':''}" style="padding:12px" onclick="pay.wallet='${w.replace(/'/g,"\\'")}';drawPay()">${esc(w)}</button>`).join('')}</div>`;
@@ -522,8 +542,8 @@ function drawPay(){
   <div class="pay-total"><div class="l">TOTAL${T.discount>0?' (after '+rm(T.discount)+' discount)':''}</div><div class="v">${rm(T.total)}</div></div>
   <div class="method-grid">
     <button class="method ${m==='cash'?'active':''}" onclick="pay.method='cash';drawPay()"><span class="ic">💵</span>Cash</button>
-    <button class="method ${m==='duitnow'?'active':''}" onclick="pay.method='duitnow';drawPay()"><span class="ic">🔳</span>QR<span style="font-size:.72rem;font-weight:600;color:var(--muted)">DuitNow / TNG / Grab / Shopee</span></button>
-    <button class="method ${m==='split'?'active':''}" onclick="pay.method='split';pay.received='';drawPay()"><span class="ic">💵+🔳</span>Cash + QR<span style="font-size:.72rem;font-weight:600;color:var(--muted)">Split payment</span></button>
+    <button class="method ${m==='duitnow'?'active':''}" onclick="pay.method='duitnow';pay.qrOk=false;drawPay()"><span class="ic">🔳</span>QR<span style="font-size:.72rem;font-weight:600;color:var(--muted)">DuitNow / TNG / Grab / Shopee</span></button>
+    <button class="method ${m==='split'?'active':''}" onclick="pay.method='split';pay.received='';pay.qrOk=false;drawPay()"><span class="ic">💵+🔳</span>Cash + QR<span style="font-size:.72rem;font-weight:600;color:var(--muted)">Split payment</span></button>
   </div>
   ${body}
   <div class="btn-row"><button class="btn outline" onclick="closeModal()">Cancel</button><button class="btn green" id="confirmPay" onclick="confirmPay()" ${payReady()?'':'disabled'}>${m==='cash'?'Complete':'Received ✓'}</button></div>`,true);
@@ -531,10 +551,12 @@ function drawPay(){
 }
 function chgHtml(chg){if(chg===null)return'<div class="muted" style="font-weight:700">Enter amount received</div>';if(chg<0)return`<div class="l muted" style="font-weight:700">SHORT</div><div class="v" style="color:var(--red)">${rm(-chg)}</div>`;return`<div class="l muted" style="font-weight:700">CHANGE</div><div class="v" style="color:var(--green-dark)">${rm(chg)}</div>`;}
 function splitHtml(q){if(q===null)return'<div class="muted" style="font-weight:700">Enter the cash amount (less than the total)</div>';return`<div class="l muted" style="font-weight:700">QR BALANCE TO SCAN</div><div class="v" style="color:var(--pink-dark)">${rm(q)}</div>`;}
-function updSplit(){const T=cartTotals();const c=parseFloat(pay.received);const ok=!isNaN(c)&&c>0&&r2(c)<T.total;$('splitBox').innerHTML=splitHtml(ok?r2(T.total-c):null);const b=$('confirmPay');if(b)b.disabled=!payReady();}
+function updSplit(){const T=cartTotals();const c=parseFloat(pay.received);const ok=!isNaN(c)&&c>0&&r2(c)<T.total;$('splitBox').innerHTML=splitHtml(ok?r2(T.total-c):null);pay.qrOk=false;const sc=$('splitCheck');if(sc)sc.innerHTML=ok?qrCheckHtml(r2(T.total-c)):'';const b=$('confirmPay');if(b)b.disabled=!payReady();}
 function setRec(v){pay.received=String(v);const i=$('recIn');if(i)i.value=pay.received;updChange();}
 function updChange(){const T=cartTotals();const rec=parseFloat(pay.received);$('chgBox').innerHTML=chgHtml(isNaN(rec)?null:r2(rec-T.total));const b=$('confirmPay');if(b)b.disabled=!payReady();}
-function payReady(){const T=cartTotals();if(pay.method==='cash'){const r=parseFloat(pay.received);return !isNaN(r)&&r2(r)>=T.total;}if(pay.method==='split'){const c=parseFloat(pay.received);return !isNaN(c)&&c>0&&r2(c)<T.total;}if(pay.method==='ewallet')return !!pay.wallet;return true;}
+// QR: staff must tick that the amount in the bank notification equals the amount due (13 Dec: 3 customers paid a different amount).
+function qrCheckHtml(amt){return `<div class="qr-check ${pay.qrOk?'ok':''}" id="qrChk"><div class="big">Customer kena bayar <b>${rm(amt)}</b></div><label><input type="checkbox" ${pay.qrOk?'checked':''} onchange="pay.qrOk=this.checked;$('qrChk').classList.toggle('ok',this.checked);const b=$('confirmPay');if(b)b.disabled=!payReady()">Saya dah semak notification: amount <u>SAMA</u> ${rm(amt)}</label></div>`;}
+function payReady(){const T=cartTotals();if(pay.method==='duitnow'&&!pay.qrOk)return false;if(pay.method==='cash'){const r=parseFloat(pay.received);return !isNaN(r)&&r2(r)>=T.total;}if(pay.method==='split'){const c=parseFloat(pay.received);return !isNaN(c)&&c>0&&r2(c)<T.total&&!!pay.qrOk;}if(pay.method==='ewallet')return !!pay.wallet;return true;}
 
 let lastSale=null;
 let paying=false;
@@ -764,14 +786,35 @@ function viewSale(cid){
   ${s.voided?`<p class="note" style="color:var(--red)">Voided by ${esc(s.voided_by||'-')}${s.voided_at?' at '+new Date(s.voided_at).toLocaleString('en-GB',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'}):''}: ${esc(s.void_reason||'')}</p>`:''}
   <div class="btn-row"><button class="btn outline" onclick="printReceipt(${JSON.stringify(cid).replace(/"/g,'&quot;')})">🖨️ Print</button>${!s.voided&&!s._pending?`<button class="btn red" onclick="voidSale('${esc(s.id)}')">Void Sale</button>`:''}</div>`);
 }
-async function voidSale(id){
-  const reason=prompt('Reason for void? (e.g. wrong entry, customer cancelled)');if(reason===null)return;
-  if(!reason.trim())return toast('Reason is required','error');
-  if(!confirm('Void this sale? This is recorded under your name ('+user.name+').'))return;
-  const base={voided:true,void_reason:reason.trim(),voided_by:user.name};
+const VOID_REASONS=['Salah key in','Customer batal','Tukar cara bayar','Lain-lain'];
+const APPROVER_ROLES=['owner','manager','supervisor'];
+function canApprove(u){return u&&APPROVER_ROLES.includes(u.access_override||u.role);}
+// Void: pick a reason from the list; staff need a Supervisor / Manager / Owner PIN. An approver who is logged in needs no PIN.
+function voidSale(id){
+  const self=canApprove(user);
+  openModal(`<h2>Void Sale <button class="x-btn" onclick="closeModal()">✕</button></h2>
+  <label class="label">Sebab void</label>
+  <div class="wallets" id="vReasons">${VOID_REASONS.map(r=>`<button class="method" style="padding:12px" onclick="document.querySelectorAll('#vReasons .method').forEach(b=>b.classList.remove('active'));this.classList.add('active');$('vReason').value=this.textContent;$('vOther').style.display=this.textContent==='Lain-lain'?'block':'none'">${r}</button>`).join('')}</div>
+  <input type="hidden" id="vReason"><input class="input" id="vOther" style="display:none;margin-top:8px" placeholder="Tulis sebab">
+  ${self?`<p class="note">Void ni direkod atas nama anda (${esc(user.name)}).</p>`:`<label class="label" style="margin-top:12px">PIN Supervisor / Manager / Owner</label><input class="input big-input" id="vPin" type="password" inputmode="numeric" placeholder="PIN">`}
+  <div class="btn-row"><button class="btn outline" onclick="closeModal()">Cancel</button><button class="btn red" id="vGo" onclick="doVoid('${esc(id)}')">Void</button></div>`);
+}
+async function doVoid(id){
+  let reason=$('vReason').value;if(reason==='Lain-lain')reason=$('vOther').value.trim();
+  if(!reason)return toast('Pilih sebab void','error');
+  let approver=user.name;
+  if(!canApprove(user)){
+    const pin=($('vPin').value||'').trim();if(!pin)return toast('Masukkan PIN Supervisor / Owner','error');
+    const {data,error}=await sb.from('mm_users').select('name,role,access_override').eq('pin',pin).eq('active',true);
+    if(error)return toast('Tiada internet','error');
+    const a=(data||[]).find(canApprove);if(!a)return toast('PIN salah atau bukan Supervisor / Owner','error');
+    approver=a.name;}
+  $('vGo').disabled=true;
+  const why=reason+(approver!==user.name?' · approved by '+approver:'');
+  const base={voided:true,void_reason:why,voided_by:user.name};
   let {error}=await sb.from('mm_pos_sales').update({...base,voided_at:new Date().toISOString()}).eq('id',id);
   if(error&&/voided_at/.test(error.message||''))({error}=await sb.from('mm_pos_sales').update(base).eq('id',id)); // column not added yet
-  if(error)return toast('Failed: '+error.message,'error');
+  if(error){$('vGo').disabled=false;return toast('Failed: '+error.message,'error');}
   const vs=(window._hist||[]).find(x=>x.id===id);if(vs&&vs.customer_id)reverseCustForVoid(vs);
   toast('Sale voided','success');closeModal();renderHistory();loadStock();
 }
@@ -804,7 +847,9 @@ async function renderClose(){
   </div>
   <div class="card"><div class="card-title">Cash Drawer Count</div>
   <div class="row"><div class="fg"><label class="label">Opening float</label><input class="input" id="floatIn" type="number" inputmode="decimal" step="0.01" value="${prev?prev.opening_float:''}" placeholder="0.00" oninput="updCash()"></div>
-  <div class="fg"><label class="label">Cash counted</label><input class="input" id="countIn" type="number" inputmode="decimal" step="0.01" value="${prev?prev.cash_counted:''}" placeholder="0.00" oninput="updCash()"></div></div>
+  <div class="fg"><label class="label">Cash counted (semua dalam laci)</label><input class="input" id="countIn" type="number" inputmode="decimal" step="0.01" value="${prev?prev.cash_counted:''}" placeholder="0.00" oninput="updCash()"></div></div>
+  <button class="btn outline" style="width:100%;margin-top:6px" onclick="const d=$('denomBox');d.style.display=d.style.display==='none'?'block':'none'">🧮 Kira ikut keping duit</button>
+  <div id="denomBox" style="display:none">${denomHtml()}</div>
   <div id="cashRes"></div>
   <div class="fg"><label class="label">Notes</label><input class="input" id="closeNote" value="${esc(prev?.notes||'')}" placeholder="Optional"></div>
   <div class="btn-row"><button class="btn outline" onclick="printSummary()">🖨️ Print Report</button><button class="btn green" onclick="saveClosing()">${prev?'Update Close Shop':'Save Close Shop'}</button></div>
@@ -812,13 +857,13 @@ async function renderClose(){
   </div></div>
   ${R.drawerOpens.length?`<div class="card"><div class="card-title">💵 Drawer opened without a sale <span class="pill pending">${R.drawerOpens.length}</span></div>${R.drawerOpens.map(d=>`<div class="line"><span>${timeStr(new Date(d.opened_at))} · <b>${esc(d.staff_name||'-')}</b></span><span class="muted">${esc(d.reason||'')}</span></div>`).join('')}</div>`:''}
   ${(R.voids||[]).length?`<div class="card"><div class="card-title">Voided Sales <span class="pill void">${R.voids.length}</span></div>${R.voids.map(v=>`<div class="list-item"><div class="li-main"><div class="li-title">${esc(v.receipt_no)} · ${rm(v.total)}</div><div class="li-meta">Sold ${timeStr(new Date(v.created_at))} by ${esc(v.staff_name||'-')} · Voided by <b>${esc(v.voided_by||'-')}</b>${v.voided_at?' at '+timeStr(new Date(v.voided_at)):''} · ${esc(v.void_reason||'')}</div></div></div>`).join('')}</div>`:''}
-  <div class="card"><div class="card-title">Items Sold</div>${!R.items.length?'<div class="empty">None.</div>':R.items.map(i=>`<div class="line"><span>${esc(i.name)} <span class="muted" style="font-size:.75rem">${i.cat==='daifuku'?'Daifuku':i.cat==='bites'?'Bites':'Other'}</span></span><b>${i.qty} · ${rm(i.amount)}</b></div>`).join('')}</div>`;
+  <div class="card"><div class="card-title">Items Sold</div>${!R.items.length?'<div class="empty">None.</div>':[['daifuku','Daifuku'],['bites','Mochi Bites'],['lain','Menu lain']].map(([cat,lbl])=>{const its=R.items.filter(i=>cat==='lain'?(i.cat!=='daifuku'&&i.cat!=='bites'):i.cat===cat);return its.length?`<div class="line" style="background:var(--cream);font-weight:800"><span>${lbl}</span><b>${its.reduce((a,i)=>a+i.qty,0)} · ${rm(its.reduce((a,i)=>a+i.amount,0))}</b></div>`+its.map(i=>`<div class="line"><span>${esc(i.name)}</span><b>${i.qty} · ${rm(i.amount)}</b></div>`).join(''):'';}).join('')}</div>`;
   $('closeBody').innerHTML=h;updCash();updStockClose();
 }
 function buildStockClose(row,sold){
   if(!row||!(row.receipts||[]).length)return null;
   const rec=plainize(sumReceipts(row.receipts));sold=plainize(sold);const keys=[...new Set([...Object.keys(rec),...Object.keys(sold).filter(k=>!k.startsWith('lain|'))])];
-  const hasSaved=row.discard&&Object.keys(row.discard).length;const dis=plainize(row.discard),con=plainize(row.consume);
+  const hasSaved=!!row.closed||(row.discard&&Object.keys(row.discard).length);/* a saved 'all sold out' has an empty discard, so trust the closed flag */const dis=plainize(row.discard),con=plainize(row.consume);
   const rows=keys.map(k=>{const r=rec[k]||0,so=sold[k]||0,left=r-so;return{k,name:keyName(k),cat:k.split('|')[0],rec:r,sold:so,left,buang:hasSaved?(dis[k]||0):Math.max(0,left),makan:hasSaved?(con[k]||0):0};});
   rows.sort((a,b)=>a.cat===b.cat?0:a.cat==='daifuku'?-1:1);
   return {row,rows,saved:!!row.closed};
@@ -827,11 +872,15 @@ function stockCloseHtml(){
   const S=window._closeStock;
   if(!S)return `<div class="card"><div class="card-title">Stock & Wastage</div><div class="note">No stock received on this date, so stock is not tracked. Use the Stock In tab when stock arrives.</div></div>`;
   return `<div class="card"><div class="card-title">Stock & Wastage <span class="muted" style="font-size:.75rem;font-weight:600">${S.saved?'✓ saved':'All leftovers are discarded at end of day'}</span></div>
-  <div style="overflow-x:auto"><table class="tbl"><tr><th>Flavour</th><th>In</th><th>Sold</th><th>Left</th><th>Discard</th><th>Eaten/<br>Sample</th><th>Diff</th></tr>
-  ${['daifuku','bites'].map(cat=>{const rs=S.rows.filter(r=>r.cat===cat);if(!rs.length)return'';return`<tr class="sec"><td colspan="7">${cat==='daifuku'?'Daifuku (pcs)':'Mochi Bites — plain (pack)'}</td></tr>`+rs.map(r=>{const i=S.rows.indexOf(r);return`<tr><td>${esc(r.name)}</td><td>${r.rec}</td><td>${r.sold}</td><td><b>${r.left}</b></td><td><input type="number" inputmode="numeric" min="0" value="${r.buang}" oninput="window._closeStock.rows[${i}].buang=Math.max(0,parseInt(this.value)||0);updStockClose()"></td><td><input type="number" inputmode="numeric" min="0" value="${r.makan}" oninput="window._closeStock.rows[${i}].makan=Math.max(0,parseInt(this.value)||0);updStockClose()"></td><td id="bz${i}"></td></tr>`;}).join('');}).join('')}
+  <div class="btn-row" style="margin:0 0 10px"><button class="btn outline" onclick="allSoldOut()">✅ Semua sold out (Discard 0)</button></div>
+  <div style="overflow-x:auto"><table class="tbl"><tr><th>Flavour</th><th>In</th><th>Sold</th><th>Left</th><th>Discard</th><th>Giveaway/<br>Sample</th><th>Diff</th></tr>
+  ${['daifuku','bites'].map(cat=>{const rs=S.rows.filter(r=>r.cat===cat);if(!rs.length)return'';return`<tr class="sec"><td colspan="7">${cat==='daifuku'?'Daifuku (pcs)':'Mochi Bites — plain (pack)'}</td></tr>`+rs.map(r=>{const i=S.rows.indexOf(r);return`<tr><td>${esc(r.name)}</td><td>${r.rec}</td><td>${r.sold}</td><td><b>${r.left}</b></td><td>${stp(i,'buang')}</td><td>${stp(i,'makan')}</td><td id="bz${i}"></td></tr>`;}).join('');}).join('')}
   </table></div><div id="stkCloseSum" style="margin-top:10px"></div>
-  <p class="note">Left = In − Sold. A non-zero Diff means an unrecorded sale or a miscount.</p></div>`;
+  <p class="note">Left = In − Sold. A non-zero Diff means an unrecorded sale, a wrong flavour tapped, or a miscount.</p></div>`;
 }
+function stp(i,f){const v=window._closeStock.rows[i][f];return `<span class="stp"><button onclick="stpAdd(${i},'${f}',-1)">−</button><b id="st_${f}${i}">${v}</b><button onclick="stpAdd(${i},'${f}',1)">+</button></span>`;}
+function stpAdd(i,f,d){const r=window._closeStock.rows[i];r[f]=Math.max(0,(r[f]||0)+d);const el=$('st_'+f+i);if(el)el.textContent=r[f];updStockClose();}
+function allSoldOut(){const S=window._closeStock;if(!S)return;S.rows.forEach((r,i)=>{r.buang=0;const el=$('st_buang'+i);if(el)el.textContent=0;});updStockClose();toast('Discard semua 0. Isi giveaway kalau ada.','success');}
 function stockCloseTotals(){
   const S=window._closeStock;if(!S)return null;const p={daifuku:+settings.daifuku_price||0,bites:+settings.bites_price||0};
   const t={dBuang:0,bBuang:0,dMakan:0,bMakan:0,amt:0,makanAmt:0,diffItems:0};
@@ -841,7 +890,7 @@ function stockCloseTotals(){
 function updStockClose(){
   const S=window._closeStock;if(!S)return;
   S.rows.forEach((r,i)=>{const el=$('bz'+i);if(!el)return;const bz=r.left-r.buang-r.makan;el.innerHTML=bz===0?'<span style="color:var(--green-dark);font-weight:800">✓</span>':`<span style="color:var(--red);font-weight:800">${bz>0?'+':''}${bz}</span>`;});
-  const t=stockCloseTotals();const el=$('stkCloseSum');if(el)el.innerHTML=`<div class="line"><span>Discarded</span><b>${t.dBuang} pcs · ${t.bBuang} pack · ${rm(t.amt)}</b></div><div class="line"><span>Eaten / sample</span><b>${t.dMakan} pcs · ${t.bMakan} pack</b></div>${t.diffItems?`<div class="line"><span>Flavours with diff</span><b style="color:var(--red)">${t.diffItems}</b></div>`:''}`;
+  const t=stockCloseTotals();const el=$('stkCloseSum');if(el)el.innerHTML=`<div class="line"><span>Discarded</span><b>${t.dBuang} pcs · ${t.bBuang} pack · ${rm(t.amt)}</b></div><div class="line"><span>Giveaway / sample</span><b>${t.dMakan} pcs · ${t.bMakan} pack</b></div>${t.diffItems?`<div class="line"><span>Flavours with diff</span><b style="color:var(--red)">${t.diffItems}</b></div>`:''}`;
 }
 function summarize(list){
   const R={total:0,count:0,dQty:0,bQty:0,lQty:0,byPay:{},byWallet:{},discount:0,voidCount:0,voidAmt:0,items:[],pending:0};
@@ -858,6 +907,9 @@ function summarize(list){
   });
   R.total=r2(R.total);R.items=Object.values(it).sort((a,b)=>b.qty-a.qty);return R;
 }
+const DENOMS=[100,50,20,10,5,1];
+function denomHtml(){return `<div class="denoms">${DENOMS.map(v=>`<div class="d"><span>RM${v} ×</span><input type="number" inputmode="numeric" min="0" id="dn${v}" placeholder="0" oninput="denomSum()"></div>`).join('')}<div class="d" style="grid-column:1/-1"><span>Syiling (jumlah RM)</span><input type="number" inputmode="decimal" step="0.05" id="dnCoin" placeholder="0.00" oninput="denomSum()"></div></div><div class="line"><span>Jumlah dikira</span><b id="dnTot">RM 0.00</b></div><p class="note">Jumlah ni terus masuk dalam Cash counted.</p>`;}
+function denomSum(){let t=DENOMS.reduce((a,v)=>a+v*(parseInt($('dn'+v).value)||0),0)+(parseFloat($('dnCoin').value)||0);t=r2(t);$('dnTot').textContent=rm(t);$('countIn').value=t.toFixed(2);updCash();}
 function cashCalc(){const R=window._closeSum||{byPay:{}};const fl=parseFloat($('floatIn')?.value)||0;const cnt=parseFloat($('countIn')?.value);const expected=r2(fl+(R.byPay.cash||0));return{fl,cnt:isNaN(cnt)?null:r2(cnt),expected,diff:isNaN(cnt)?null:r2(cnt-expected)};}
 function updCash(){const c=cashCalc();const el=$('cashRes');if(!el)return;el.innerHTML=`<div class="line"><span>Expected cash (float + cash sales)</span><b>${rm(c.expected)}</b></div>${c.diff===null?'':`<div class="line"><span>Difference</span><b style="color:${Math.abs(c.diff)<0.01?'var(--green-dark)':c.diff<0?'var(--red)':'var(--orange)'}">${Math.abs(c.diff)<0.01?'Exact ✓':(c.diff<0?'Short ':'Over ')+rm(Math.abs(c.diff))}</b></div>`}`;}
 async function saveClosing(){
@@ -871,7 +923,9 @@ async function saveClosing(){
     if(se)return toast('Failed to save stock: '+se.message,'error');}
   const {error}=await sb.from('mm_pos_closings').insert(row);
   if(error)return toast('Failed: '+error.message,'error');
-  toast('Close shop saved ✓','success');renderClose();
+  toast('Close shop saved ✓','success');
+  if(printer.mode&&printer.mode!=='none'){try{printSummary();}catch(e){toast('Saved, but printing failed: '+e.message,'error');}}
+  renderClose();
 }
 
 // ===================== SETTINGS =====================
@@ -1173,7 +1227,7 @@ function printSummary(){
     {t:padLR('TOTAL','RM '+R.total.toFixed(2),Math.floor(W()/2)),big:1,b:1},{t:dash()},
     {t:padLR('Float',c.fl.toFixed(2))},{t:padLR('Expected cash',c.expected.toFixed(2))},
     ...(c.cnt!==null?[{t:padLR('Cash counted',c.cnt.toFixed(2))},{t:padLR('Difference',c.diff.toFixed(2)),b:1}]:[]),
-    {t:dash()},...R.items.map(i=>({t:padLR(i.name.slice(0,W()-8),String(i.qty))})),{t:dash()},
+    {t:dash()},...[['daifuku','DAIFUKU (pcs)'],['bites','MOCHI BITES (pack)'],['lain','MENU LAIN']].flatMap(([cat,lbl])=>{const its=R.items.filter(i=>cat==='lain'?(i.cat!=='daifuku'&&i.cat!=='bites'):i.cat===cat);return its.length?[{t:lbl+' - '+its.reduce((a,i)=>a+i.qty,0),b:1},...its.map(i=>({t:padLR(' '+i.name.slice(0,W()-9),String(i.qty))})),{t:''}]:[];}),{t:dash()},
     ...(window._closeStock?(()=>{const t=stockCloseTotals();return[{t:'WASTAGE',b:1},{t:padLR('Discard Daifuku',String(t.dBuang))},{t:padLR('Discard Bites',String(t.bBuang))},{t:padLR('Discard value','RM '+t.amt.toFixed(2))},{t:padLR('Eaten/sample',t.dMakan+' pcs / '+t.bMakan+' pk')},{t:dash()}];})():[]),
     {t:'By: '+user.name},{t:new Date().toLocaleString('en-GB')}];
   printBytes(escpos(L));
