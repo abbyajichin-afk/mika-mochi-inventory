@@ -1020,7 +1020,9 @@ async function jadualTick(jid,d){
 }
 function attStaff(){ // who shows on the clock-in list: POS staff + whoever is logged in
   const ids=(settings.pos_staff||[]).map(String);const all=lsGet('mm_pos_users_cache',[]);
-  const list=all.filter(u=>ids.includes(String(u.id)));if(user&&!list.some(u=>String(u.id)===String(user.id)))list.push({id:user.id,name:user.name,role:user.role});
+  const list=all.filter(u=>ids.includes(String(u.id)));
+  (settings.clock_only||[]).forEach(u=>{if(!list.some(x=>String(x.id)===String(u.id)))list.push({id:u.id,name:u.name,clockOnly:true});});
+  if(user&&!list.some(u=>String(u.id)===String(user.id)))list.push({id:user.id,name:user.name,role:user.role});
   return list;}
 function updAttChip(){const r=user&&att[String(user.id)];const l=$('attLbl');if(!l)return;l.textContent=!r||!r.in?'Clock in':r.out?'Clocked out':'In '+timeStr(new Date(r.in));$('attChip').classList.toggle('on',!!(r&&r.in&&!r.out));}
 async function attAfterLogin(){
@@ -1037,7 +1039,7 @@ async function openAtt(){
     const names=attStaff().filter(u=>{const j=map[String(u.id)];return j!=null&&j!==''&&W.best[j]&&W.best[j][day];}).map(u=>esc(u.name)+(W.best[map[String(u.id)]][day]==='half'?' (½)':''));
     roster=`<p class="note" style="margin:0 0 8px">📅 Jadual hari ni: <b>${names.length?names.join(', '):'tiada / belum set'}</b></p>`;}catch(e){}
   const rows=attStaff().map(u=>{const r=att[String(u.id)]||{};const me=String(u.id)===String(user.id);
-    return `<div class="list-item"><div class="li-main"><div class="li-title">${esc(u.name)}${me?' <span class="muted" style="font-size:.75rem">(anda)</span>':''}</div><div class="li-meta">${r.in?'Masuk '+timeStr(new Date(r.in))+(r.late?` · <b style="color:var(--red)">lewat ${lateTxt(r.late)}</b>`:''):'Belum clock in'}${r.out?' · Keluar '+timeStr(new Date(r.out)):''}</div></div>
+    return `<div class="list-item"><div class="li-main"><div class="li-title">${esc(u.name)}${me?' <span class="muted" style="font-size:.75rem">(anda)</span>':''}${u.clockOnly?' <span class="muted" style="font-size:.75rem">part time</span>':''}</div><div class="li-meta">${r.in?'Masuk '+timeStr(new Date(r.in))+(r.late?` · <b style="color:var(--red)">lewat ${lateTxt(r.late)}</b>`:''):'Belum clock in'}${r.out?' · Keluar '+timeStr(new Date(r.out)):''}</div></div>
     ${!r.in?`<button class="btn sm green" onclick="attAct('${esc(u.id)}','in')">Clock in</button>`:!r.out?`<button class="btn sm outline" onclick="attAct('${esc(u.id)}','out')">Clock out</button>`:'<span class="pill ok">✓</span>'}</div>`;}).join('');
   openModal(`<h2>⏱ Clock in / out <button class="x-btn" onclick="closeModal()">✕</button></h2>${roster}${rows}
   <div id="attPinBox" style="display:none;margin-top:12px"><label class="label" id="attPinL">PIN</label><div class="row"><input class="input big-input" id="attPin" type="password" inputmode="numeric" placeholder="PIN"><button class="btn green" style="flex:0 0 auto" id="attPinGo">OK</button></div></div>
@@ -1071,9 +1073,14 @@ async function loadAttSettings(){
   const el=$('attSet');if(!el)return;
   const [{data:emp},{data:users}]=await Promise.all([sb.from('schedule').select('data').eq('id','employees').maybeSingle(),sb.from('mm_users').select('id,name,role').eq('active',true).order('name')]);
   const jl=((emp&&emp.data&&emp.data.list)||[]).filter(e=>e.active);const map=jadualMap();const ids=(settings.pos_staff||[]).map(String);
-  const staff=(users||[]).filter(u=>ids.includes(String(u.id)));
+  const co=(settings.clock_only||[]).map(u=>String(u.id));
+  const others=(users||[]).filter(u=>!ids.includes(String(u.id))&&!['owner','manager'].includes(u.role));
+  const staff=(users||[]).filter(u=>ids.includes(String(u.id))||co.includes(String(u.id)));
   el.innerHTML=`<div class="fg"><label class="label">Waktu masuk shift cafe (untuk kira lewat)</label><input class="input" id="st_shift" type="time" value="${esc(settings.shift_start||'')}"></div>
-  <label class="label" style="margin-top:10px">Padankan staff POS dengan nama dalam app Jadual</label>
+  <label class="label" style="margin-top:10px">Clock in sahaja (part time, tak boleh guna POS)</label>
+  ${others.length?others.map(u=>`<label class="stk-row" style="cursor:pointer"><span class="n">${esc(u.name)}<div class="o">${esc(ROLE_LABELS[u.role]||u.role)}</div></span><input type="checkbox" class="clk-only" value="${esc(u.id)}" data-name="${esc(u.name)}" ${co.includes(String(u.id))?'checked':''} style="width:22px;height:22px;accent-color:var(--pink)"></label>`).join(''):'<p class="note">Tiada staff lain. Tambah staff dalam Internal App → Setup dulu.</p>'}
+  <p class="note">Staff ni cuma boleh clock in / out guna PIN dalam skrin ⏱. Mereka tak keluar kat skrin login POS. Tekan Save, kemudian buka semula Settings untuk padankan mereka dengan Jadual.</p>
+  <label class="label" style="margin-top:10px">Padankan staff dengan nama dalam app Jadual</label>
   ${!staff.length?'<p class="note">Pilih staff POS dulu (kad POS Staff).</p>':staff.map(u=>{const cur=map[String(u.id)];const guess=cur!=null?cur:(jl.find(e=>e.name.trim().toLowerCase()===String(u.name).trim().toLowerCase())||{}).id;
     return `<div class="stk-row"><span class="n">${esc(u.name)}</span><select class="select jmap" data-uid="${esc(u.id)}" style="max-width:200px"><option value="">— tak dipadankan —</option>${jl.map(e=>`<option value="${e.id}" ${String(guess)===String(e.id)?'selected':''}>${esc(e.name)} (${esc(e.type||'')})</option>`).join('')}</select></div>`;}).join('')}
   <button class="btn" style="width:100%;margin-top:10px" onclick="saveAttSettings()">Save</button>
@@ -1081,10 +1088,11 @@ async function loadAttSettings(){
 }
 async function saveAttSettings(){
   const map={};document.querySelectorAll('.jmap').forEach(s=>{if(s.value!=='')map[s.dataset.uid]=+s.value;});
+  const clockOnly=[...document.querySelectorAll('.clk-only:checked')].map(c=>({id:c.value,name:c.dataset.name}));
   const shift=$('st_shift').value||'';const now=new Date().toISOString();
-  const {error}=await sb.from('mm_pos_settings').upsert([{key:'jadual_map',value:map,updated_at:now},{key:'shift_start',value:shift,updated_at:now}],{onConflict:'key'});
+  const {error}=await sb.from('mm_pos_settings').upsert([{key:'jadual_map',value:map,updated_at:now},{key:'shift_start',value:shift,updated_at:now},{key:'clock_only',value:clockOnly,updated_at:now}],{onConflict:'key'});
   if(error)return toast('Failed: '+error.message,'error');
-  settings.jadual_map=map;settings.shift_start=shift;lsSet('mm_pos_menu_cache',{menu,settings});toast('Clock in settings saved ✓','success');
+  settings.jadual_map=map;settings.shift_start=shift;settings.clock_only=clockOnly;lsSet('mm_pos_menu_cache',{menu,settings});toast('Clock in settings saved ✓','success');loadAttSettings();
 }
 
 // ===================== SETTINGS =====================
