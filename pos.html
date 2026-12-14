@@ -293,8 +293,33 @@ const sb=supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY);
 const ROLE_LABELS={owner:'Owner',manager:'Manager',supervisor:'Supervisor',staff:'Staff'};
 const PAY_LABELS={cash:'Cash',duitnow:'QR (DuitNow / E-Wallet)',split:'Cash + QR',ewallet:'E-Wallet',free:'Free'};
 // Free checkout: items leave the shop at RM0 (stock is deducted, revenue is not). Reason goes in payment_detail.
-const FREE_REASONS=['Staff makan','PR / Influencer','Giveaway','Sample / Tester / Rosak'];
+const FREE_REASONS=['Giveaway','PR / Influencer','Staff makan','Sample / Tester','Rosak'];
+const FREE_NEEDS_STAFF=['Staff makan','Rosak']; // recorded under the staff who ate / broke it, confirmed with their PIN
 function isFree(s){return !!s&&s.payment_method==='free';}
+// Reason an item left the shop free: set per item (i.free), or the whole sale was a Free checkout (older records).
+function itemFreeReason(s,i){return i.free||(isFree(s)?String(s.payment_detail||'Free').split(' · ')[0]:null);}
+function freeFormHtml(cur){cur=cur||{};const staff=lsGet('mm_pos_users_cache',[]);
+  return `<label class="label">Sebab free</label><div class="wallets" style="grid-template-columns:repeat(3,1fr)" id="ffReasons">${FREE_REASONS.map(r=>`<button class="method ${cur.reason===r?'active':''}" style="padding:12px" onclick="ffPick(this.textContent)">${esc(r)}</button>`).join('')}</div>
+  <input type="hidden" id="ffReason" value="${esc(cur.reason||'')}">
+  <div id="ffStaff" style="display:${FREE_NEEDS_STAFF.includes(cur.reason)?'block':'none'}"><div class="row"><div class="fg"><label class="label">Staff (yang makan / yang rosakkan)</label><select class="select" id="ffWho"><option value="">— pilih —</option>${staff.map(u=>`<option value="${esc(u.id)}" ${String(u.id)===String(user.id)?'selected':''}>${esc(u.name)}</option>`).join('')}</select></div><div class="fg"><label class="label">PIN staff tu</label><input class="input" id="ffPin" type="password" inputmode="numeric" placeholder="PIN"></div></div></div>
+  <div class="fg" style="margin-top:8px"><label class="label" id="ffNoteL">${cur.reason==='Rosak'?'Sebab rosak (wajib)':'Nota (optional, contoh nama influencer)'}</label><input class="input" id="ffNote" value="${esc(cur.note||'')}" placeholder="${cur.reason==='Rosak'?'contoh: jatuh, cair, salah buat':''}"></div>`;}
+function ffPick(r){document.querySelectorAll('#ffReasons .method').forEach(b=>b.classList.toggle('active',b.textContent===r));$('ffReason').value=r;$('ffStaff').style.display=FREE_NEEDS_STAFF.includes(r)?'block':'none';$('ffNoteL').textContent=r==='Rosak'?'Sebab rosak (wajib)':'Nota (optional, contoh nama influencer)';$('ffNote').placeholder=r==='Rosak'?'contoh: jatuh, cair, salah buat':'';if(typeof pay==='object'&&pay)pay.freeReason=r;const b=$('confirmPay');if(b)b.disabled=!payReady();}
+// Checks the form; for Staff makan / Rosak also checks that staff's PIN. Returns {reason,note,by} or null.
+async function ffRead(){
+  const reason=$('ffReason').value;const note=($('ffNote').value||'').trim();
+  if(!reason){toast('Pilih sebab free','error');return null;}
+  if(reason==='Rosak'&&!note){toast('Tulis sebab rosak','error');return null;}
+  let by=user.name;
+  if(FREE_NEEDS_STAFF.includes(reason)){
+    const id=$('ffWho').value,pin=($('ffPin').value||'').trim();
+    if(!id){toast('Pilih nama staff','error');return null;}
+    if(!pin){toast('Staff tu kena masukkan PIN dia','error');return null;}
+    const {data,error}=await sb.from('mm_users').select('id,name').eq('id',id).eq('pin',pin).maybeSingle();
+    if(error){toast('Tiada internet untuk semak PIN','error');return null;}
+    if(!data){toast('PIN salah untuk staff tu','error');return null;}
+    by=data.name;}
+  return {reason,note,by};
+}
 const PAY_KEYS=['cash','duitnow'];
 // split sale: cash part + QR part (QR part = total - cash_received)
 function payParts(s){const t=+s.total||0;if(s.payment_method==='split'){const c=r2(s.cash_received||0);return{cash:c,duitnow:r2(t-c)};}return{[s.payment_method]:t};}
@@ -477,14 +502,31 @@ function addItem(key){
     const nm=key.startsWith('bites|')?'Bites Plain':key.split('|')[1];
     if(armedKey!==key||Date.now()-armedAt>4000){armedKey=key;armedAt=Date.now();toast('⚠️ '+nm+' dah habis dalam sistem. Betul ke perisa ni? Tekan sekali lagi untuk tambah.','error');drawGrid();setTimeout(()=>{if(armedKey===key&&Date.now()-armedAt>=4000){armedKey=null;drawGrid();}},4100);return;}
     armedKey=null;}
-  const ex=cart.find(c=>c.key===key);
+  const ex=cart.find(c=>c.key===key&&!c.free);
   if(ex)ex.qty++;else{const t=findTile(key);if(!t)return;cart.push({key:t.key,name:t.name,cat:t.cat,sub:t.sub,lc:t.lc,price:t.price,qty:1});}
   if(navigator.vibrate)navigator.vibrate(12);
   drawGrid();drawCart();
 }
+// 🎁 on a cart line: make some or all of it free, with a reason. ↩️ on a free line turns it back to paid.
+function openItemFree(i){
+  const c=cart[i];if(!c)return;
+  if(c.free){const paid=cart.find(x=>x.key===c.key&&!x.free);if(paid){paid.qty+=c.qty;cart.splice(i,1);}else{delete c.free;delete c.free_note;delete c.free_by;}drawGrid();drawCart();return;}
+  openModal(`<h2>🎁 Free: ${esc(c.name)} <button class="x-btn" onclick="closeModal()">✕</button></h2>
+  ${c.qty>1?`<div class="line"><span>Berapa yang free?</span><span class="stp"><button onclick="const e=$('ffQty');e.textContent=Math.max(1,+e.textContent-1)">−</button><b id="ffQty">1</b><button onclick="const e=$('ffQty');e.textContent=Math.min(${c.qty},+e.textContent+1)">+</button></span></div>`:''}
+  ${freeFormHtml()}
+  <div class="btn-row"><button class="btn outline" onclick="closeModal()">Cancel</button><button class="btn green" id="ffGo" onclick="applyItemFree(${i})">Jadikan free 🎁</button></div>`);
+}
+async function applyItemFree(i){
+  const c=cart[i];if(!c)return;const b=$('ffGo');b.disabled=true;
+  const f=await ffRead();if(!f){b.disabled=false;return;}
+  const n=$('ffQty')?Math.min(c.qty,+$('ffQty').textContent||1):c.qty;
+  const line={...c,qty:n,free:f.reason,free_note:f.note,free_by:f.by};
+  if(n>=c.qty)cart[i]=line;else{c.qty-=n;cart.splice(i+1,0,line);}
+  closeModal();drawGrid();drawCart();toast('🎁 '+n+'× '+c.name+' ditanda free ('+f.reason+')','success');
+}
 function changeQty(i,d){cart[i].qty+=d;if(cart[i].qty<=0)cart.splice(i,1);if(!cart.length)discount=0;drawGrid();drawCart();}
 function clearCart(){if(!cart.length&&!cust)return;if(!confirm('Clear the cart?'))return;cart=[];discount=0;cust=null;rewards=[];drawGrid();drawCart();}
-function cartTotals(){const subtotal=r2(cart.reduce((a,c)=>a+c.price*c.qty,0));const reward=r2(rewards.reduce((a,r)=>a+r.amount,0));const disc=Math.min(r2(discount),Math.max(0,r2(subtotal-reward)));return{subtotal,discount:disc,reward,total:r2(Math.max(0,subtotal-disc-reward)),count:cart.reduce((a,c)=>a+c.qty,0)};}
+function cartTotals(){const subtotal=r2(cart.filter(c=>!c.free).reduce((a,c)=>a+c.price*c.qty,0));const freeVal=r2(cart.filter(c=>c.free).reduce((a,c)=>a+c.price*c.qty,0));const reward=r2(rewards.reduce((a,r)=>a+r.amount,0));const disc=Math.min(r2(discount),Math.max(0,r2(subtotal-reward)));return{subtotal,freeVal,discount:disc,reward,total:r2(Math.max(0,subtotal-disc-reward)),count:cart.reduce((a,c)=>a+c.qty,0),allFree:cart.length>0&&cart.every(c=>c.free)};}
 function drawCart(){
   const l=$('cartList');if(!l)return;
   pruneRewards(); // each free item must still be in the cart
@@ -492,9 +534,10 @@ function drawCart(){
   const T=cartTotals();
   $('cartTitle').textContent=T.count?`Cart (${T.count})`:'Cart';
   const mp=$('miniPay');if(mp){mp.disabled=!cart.length;mp.textContent=cart.length?'PAY '+rm(T.total):'PAY';}
-  l.innerHTML=!cart.length?'<div class="empty">Tap a flavour to add</div>':cart.map((c,i)=>`<div class="c-row"><div class="c-info"><div class="c-name">${esc(c.name)}</div><div class="c-sub">${c.cat==='daifuku'?'Daifuku':c.cat==='bites'?'Mochi Bites':esc(c.sub||'Other')} · ${rm(c.price)}</div></div><div class="qty"><button onclick="changeQty(${i},-1)">−</button><span>${c.qty}</span><button onclick="changeQty(${i},1)">+</button></div><div class="c-amt">${(c.price*c.qty).toFixed(2)}</div></div>`).join('');
+  l.innerHTML=!cart.length?'<div class="empty">Tap a flavour to add</div>':cart.map((c,i)=>`<div class="c-row" ${c.free?'style="background:#fff7ec"':''}><div class="c-info"><div class="c-name">${esc(c.name)} <button class="link-btn" style="font-size:.95rem" title="Jadikan free" onclick="openItemFree(${i})">${c.free?'↩️':'🎁'}</button></div><div class="c-sub">${c.free?`<b style="color:var(--orange)">🎁 ${esc(c.free)}</b>${c.free_by&&c.free_by!==user.name?' · '+esc(c.free_by):''}${c.free_note?' · '+esc(c.free_note):''}`:`${c.cat==='daifuku'?'Daifuku':c.cat==='bites'?'Mochi Bites':esc(c.sub||'Other')} · ${rm(c.price)}`}</div></div><div class="qty"><button onclick="changeQty(${i},-1)">−</button><span>${c.qty}</span><button onclick="changeQty(${i},1)">+</button></div><div class="c-amt">${c.free?'FREE':(c.price*c.qty).toFixed(2)}</div></div>`).join('');
   $('cartFoot').innerHTML=`
     <div class="sum-row"><span>Subtotal</span><span>${rm(T.subtotal)}</span></div>
+    ${T.freeVal?`<div class="sum-row" style="color:var(--orange)"><span>🎁 Free (nilai)</span><span>${rm(T.freeVal)}</span></div>`:''}
     <div class="sum-row"><span><button class="disc-btn" onclick="openDiscount()" ${cart.length?'':'disabled'}>${T.discount>0?'Discount (edit)':'+ Discount'}</button></span><span>${T.discount>0?'− '+rm(T.discount):''}</span></div>
     ${rewards.map((r,i)=>`<div class="rw-row"><span>🎁 ${esc(r.label)} <button class="link-btn" style="font-size:.75rem" onclick="removeReward(${i})">remove</button></span><span>− ${rm(r.amount)}</span></div>`).join('')}
     <div class="sum-row total"><span>Total</span><span>${rm(T.total)}</span></div>
@@ -512,7 +555,7 @@ function openDiscount(){
 // ===================== PAYMENT =====================
 function openPay(){
   if(!cart.length)return;
-  pay={method:'cash',received:'',wallet:'',qrOk:false};
+  pay={method:cartTotals().allFree?'free':'cash',received:'',wallet:'',qrOk:false};
   drawPay();
 }
 function drawPay(){
@@ -539,14 +582,13 @@ function drawPay(){
     <div id="splitCheck">${q!==null?qrCheckHtml(q):''}</div>
     <p class="note">Take the cash first, then let the customer scan the QR for the balance. Tap "Received" once the QR payment comes in.</p>`;
   }else if(m==='free'){
-    body=`<label class="label">Sebab free</label><div class="wallets" style="grid-template-columns:repeat(2,1fr)">${FREE_REASONS.map(r=>`<button class="method ${pay.freeReason===r?'active':''}" style="padding:14px" onclick="pay.freeReason=this.textContent;drawPay()">${esc(r)}</button>`).join('')}</div>
-    <div class="fg" style="margin-top:10px"><label class="label">Nota (optional, contoh nama influencer / staff)</label><input class="input" id="freeNote" value="${esc(pay.freeNote||'')}" oninput="pay.freeNote=this.value"></div>
-    <p class="note">Item ni ditolak dari stok tapi tak dikira sebagai jualan. Direkod atas nama ${esc(user.name)}.</p>`;
+    body=T.allFree?`<div class="change-box"><b>Semua item dalam cart dah ditanda free.</b><p class="note">${[...new Set(cart.map(c=>c.free))].map(esc).join(', ')}</p></div>`
+      :`${freeFormHtml({reason:pay.freeReason})}<p class="note">Semua item dalam cart jadi free. Stok ditolak, tapi tak dikira sebagai jualan.</p>`;
   }else{
     body=`<label class="label">E-Wallet</label><div class="wallets">${WALLETS.map(w=>`<button class="method ${pay.wallet===w?'active':''}" style="padding:12px" onclick="pay.wallet='${w.replace(/'/g,"\\'")}';drawPay()">${esc(w)}</button>`).join('')}</div>`;
   }
   openModal(`<h2>Payment <button class="x-btn" onclick="closeModal()">✕</button></h2>
-  <div class="pay-total"><div class="l">${m==='free'?'FREE · nilai '+rm(T.subtotal):'TOTAL'+(T.discount>0?' (after '+rm(T.discount)+' discount)':'')}</div><div class="v">${m==='free'?'RM 0.00':rm(T.total)}</div></div>
+  <div class="pay-total"><div class="l">${m==='free'?'FREE · nilai '+rm(T.subtotal+T.freeVal):'TOTAL'+(T.discount>0?' (after '+rm(T.discount)+' discount)':'')}</div><div class="v">${m==='free'?'RM 0.00':rm(T.total)}</div></div>
   <div class="method-grid">
     <button class="method ${m==='cash'?'active':''}" onclick="pay.method='cash';drawPay()"><span class="ic">💵</span>Cash</button>
     <button class="method ${m==='duitnow'?'active':''}" onclick="pay.method='duitnow';pay.qrOk=false;drawPay()"><span class="ic">🔳</span>QR<span style="font-size:.72rem;font-weight:600;color:var(--muted)">DuitNow / TNG / Grab / Shopee</span></button>
@@ -564,14 +606,18 @@ function setRec(v){pay.received=String(v);const i=$('recIn');if(i)i.value=pay.re
 function updChange(){const T=cartTotals();const rec=parseFloat(pay.received);$('chgBox').innerHTML=chgHtml(isNaN(rec)?null:r2(rec-T.total));const b=$('confirmPay');if(b)b.disabled=!payReady();}
 // QR: staff must tick that the amount in the bank notification equals the amount due (13 Dec: 3 customers paid a different amount).
 function qrCheckHtml(amt){return `<div class="qr-check ${pay.qrOk?'ok':''}" id="qrChk"><div class="big">Customer kena bayar <b>${rm(amt)}</b></div><label><input type="checkbox" ${pay.qrOk?'checked':''} onchange="pay.qrOk=this.checked;$('qrChk').classList.toggle('ok',this.checked);const b=$('confirmPay');if(b)b.disabled=!payReady()">Saya dah semak notification: amount <u>SAMA</u> ${rm(amt)}</label></div>`;}
-function payReady(){const T=cartTotals();if(pay.method==='duitnow'&&!pay.qrOk)return false;if(pay.method==='cash'){const r=parseFloat(pay.received);return !isNaN(r)&&r2(r)>=T.total;}if(pay.method==='split'){const c=parseFloat(pay.received);return !isNaN(c)&&c>0&&r2(c)<T.total&&!!pay.qrOk;}if(pay.method==='ewallet')return !!pay.wallet;if(pay.method==='free')return !!pay.freeReason;return true;}
+function payReady(){const T=cartTotals();if(pay.method==='duitnow'&&!pay.qrOk)return false;if(pay.method==='cash'){const r=parseFloat(pay.received);return !isNaN(r)&&r2(r)>=T.total;}if(pay.method==='split'){const c=parseFloat(pay.received);return !isNaN(c)&&c>0&&r2(c)<T.total&&!!pay.qrOk;}if(pay.method==='ewallet')return !!pay.wallet;if(pay.method==='free')return T.allFree||!!pay.freeReason;return true;}
 
 let lastSale=null;
 let paying=false;
 async function confirmPay(){
   if(paying||!cart.length||!payReady())return; // a second tap must not save an empty sale
   paying=true;setTimeout(()=>paying=false,1500);
-  const b=$('confirmPay');if(b){b.disabled=true;b.textContent='Saving...';}
+  const b=$('confirmPay');
+  if(pay.method==='free'&&!cartTotals().allFree){ // whole-cart Free from the payment screen
+    if(b)b.disabled=true;const f=await ffRead();if(!f){paying=false;if(b)b.disabled=false;return;}
+    cart=cart.map(c=>c.free?c:{...c,free:f.reason,free_note:f.note,free_by:f.by});}
+  if(b){b.disabled=true;b.textContent='Saving...';}
   const T=cartTotals();const now=new Date();
   const rec=(pay.method==='cash'||pay.method==='split')?r2(pay.received):null;
   const sale={
@@ -579,15 +625,15 @@ async function confirmPay(){
     receipt_no:nextReceiptNo(now),
     sale_date:dateStr(now),
     created_at:now.toISOString(),
-    items:cart.map(c=>({key:c.key,name:c.name,cat:c.cat,price:c.price,qty:c.qty,amount:pay.method==='free'?0:r2(c.price*c.qty)})),
-    subtotal:T.subtotal,discount:pay.method==='free'?T.subtotal:T.discount,total:pay.method==='free'?0:T.total,
-    payment_method:pay.method,
-    payment_detail:pay.method==='ewallet'?pay.wallet:pay.method==='free'?(pay.freeReason+((pay.freeNote||'').trim()?' · '+pay.freeNote.trim():'')):null,
+    items:cart.map(c=>c.free?{key:c.key,name:c.name,cat:c.cat,price:c.price,qty:c.qty,amount:0,free:c.free,free_note:c.free_note||null,free_by:c.free_by||user.name}:{key:c.key,name:c.name,cat:c.cat,price:c.price,qty:c.qty,amount:r2(c.price*c.qty)}),
+    subtotal:T.subtotal,discount:T.allFree?0:T.discount,total:T.allFree?0:T.total,
+    payment_method:T.allFree?'free':pay.method,
+    payment_detail:pay.method==='ewallet'?pay.wallet:T.allFree?[...new Set(cart.map(c=>c.free))].join(', '):null,
     cash_received:rec,change_given:pay.method==='cash'?r2(rec-T.total):(pay.method==='split'?0:null),
     staff_id:String(user.id),staff_name:user.name,voided:false
   };
-  if(rewards.length&&pay.method!=='free')sale.rewards=rewardsForSale();
-  if(cust&&pay.method!=='free')attachCustToSale(sale);
+  if(rewards.length&&!T.allFree)sale.rewards=rewardsForSale();
+  if(cust&&!T.allFree)attachCustToSale(sale);
   queueSale(sale);
   if(sale.sale_date===stock.date){sale.items.forEach(i=>{soldToday[i.key]=(soldToday[i.key]||0)+i.qty;});ebGivenToday+=(sale.rewards||[]).filter(r=>r.type==='earlybird').length;lsSet('mm_pos_stock_cache',{stock,soldToday,ebGivenToday});}
   lastSale=sale;
@@ -775,7 +821,7 @@ async function renderHistory(){
   live.forEach(s=>{const pp=payParts(s);if(s.payment_method==='split')P.split++;
     if(pp.cash){P.cash.n++;P.cash.amt+=pp.cash;}
     const q=(pp.duitnow||0)+(pp.ewallet||0);if(q){P.qr.n++;P.qr.amt+=q;}});
-  const isQr=s=>s.payment_method!=='cash'&&!isFree(s);const isCash=s=>s.payment_method==='cash'||s.payment_method==='split';
+  const isQr=s=>s.payment_method!=='cash'&&!isFree(s);const nFree=s=>(s.items||[]).filter(i=>itemFreeReason(s,i)).reduce((a,i)=>a+i.qty,0);const isCash=s=>s.payment_method==='cash'||s.payment_method==='split';
   const shown=histPay==='cash'?list.filter(isCash):histPay==='qr'?list.filter(isQr):list;
   const ordered=shown; // newest first, same order as the bank app
   const fb=(k,l)=>`<button class="btn sm ${histPay===k?'':'outline'}" onclick="histPay='${k}';renderHistory()">${l}</button>`;
@@ -783,7 +829,7 @@ async function renderHistory(){
   <div class="stat-grid" style="grid-template-columns:1fr 1fr"><div class="stat" onclick="histPay='cash';renderHistory()" style="cursor:pointer"><div class="v">${P.cash.n} · ${rm(P.cash.amt)}</div><div class="l">💵 Cash transactions</div></div><div class="stat" onclick="histPay='qr';renderHistory()" style="cursor:pointer"><div class="v">${P.qr.n} · ${rm(P.qr.amt)}</div><div class="l">🔳 QR transactions (match with bank app)</div></div></div>
   ${P.split?`<p class="note">Includes ${P.split} Cash + QR split sale(s), counted once under Cash and once under QR.</p>`:''}`;
   if(error)h+=`<div class="card" style="color:var(--red);font-weight:700">⚠️ ${esc(error.message)}</div>`;
-  h+=`<div class="card"><div class="card-title">Receipts <span style="display:flex;gap:6px">${fb('all','All')}${fb('cash','Cash')}${fb('qr','QR')}</span></div>${histPay!=='all'?`<p class="note">${histPay==='qr'?'QR':'Cash'} only, newest first (same order as the bank app). Voided sales are shown crossed out and are not counted.</p>`:''}${!ordered.length?'<div class="empty">No sales.</div>':ordered.map(s=>{const pp=payParts(s);const amt=histPay==='cash'&&s.payment_method==='split'?pp.cash:histPay==='qr'&&s.payment_method==='split'?pp.duitnow:s.total;return `<div class="list-item" onclick="viewSale('${esc(s.client_id)}')" style="cursor:pointer"><div class="li-main"><div class="li-title">${esc(s.receipt_no)} ${s.voided?'<span class="pill void">VOID</span>':''}${isFree(s)?' <span class="pill pending">🎁 FREE</span>':''}${s._pending?' <span class="pill pending">Not sent</span>':''}</div><div class="li-meta">${timeStr(new Date(s.created_at))} · ${esc(PAY_LABELS[s.payment_method]||s.payment_method)}${s.payment_detail?' ('+esc(s.payment_detail)+')':''} · ${(s.items||[]).reduce((a,i)=>a+i.qty,0)} items · ${esc(s.staff_name||'')}${s.customer_name?' · 👤 '+esc(s.customer_name):''}</div></div><div style="font-weight:800;${s.voided?'text-decoration:line-through;color:var(--muted)':''}">${rm(amt)}${amt!==s.total?`<div class="muted" style="font-size:.7rem;font-weight:600">of ${rm(s.total)}</div>`:''}</div></div>`;}).join('')}</div>`;
+  h+=`<div class="card"><div class="card-title">Receipts <span style="display:flex;gap:6px">${fb('all','All')}${fb('cash','Cash')}${fb('qr','QR')}</span></div>${histPay!=='all'?`<p class="note">${histPay==='qr'?'QR':'Cash'} only, newest first (same order as the bank app). Voided sales are shown crossed out and are not counted.</p>`:''}${!ordered.length?'<div class="empty">No sales.</div>':ordered.map(s=>{const pp=payParts(s);const amt=histPay==='cash'&&s.payment_method==='split'?pp.cash:histPay==='qr'&&s.payment_method==='split'?pp.duitnow:s.total;return `<div class="list-item" onclick="viewSale('${esc(s.client_id)}')" style="cursor:pointer"><div class="li-main"><div class="li-title">${esc(s.receipt_no)} ${s.voided?'<span class="pill void">VOID</span>':''}${isFree(s)?' <span class="pill pending">🎁 FREE</span>':(s.items||[]).some(i=>i.free)?' <span class="pill pending">🎁 '+(s.items||[]).filter(i=>i.free).reduce((a,i)=>a+i.qty,0)+' free</span>':''}${s._pending?' <span class="pill pending">Not sent</span>':''}</div><div class="li-meta">${timeStr(new Date(s.created_at))} · ${esc(PAY_LABELS[s.payment_method]||s.payment_method)}${s.payment_detail?' ('+esc(s.payment_detail)+')':''} · ${(s.items||[]).reduce((a,i)=>a+i.qty,0)} items · ${esc(s.staff_name||'')}${s.customer_name?' · 👤 '+esc(s.customer_name):''}</div></div><div style="font-weight:800;${s.voided?'text-decoration:line-through;color:var(--muted)':''}">${rm(amt)}${amt!==s.total?`<div class="muted" style="font-size:.7rem;font-weight:600">of ${rm(s.total)}</div>`:''}</div></div>`;}).join('')}</div>`;
   $('histBody').innerHTML=h;
   window._hist=list;
 }
@@ -864,13 +910,13 @@ async function renderClose(){
   ${prev?`<p class="note">Last saved by ${esc(prev.staff_name)} on ${new Date(prev.created_at).toLocaleString('en-GB')}</p>`:''}
   </div></div>
   ${R.drawerOpens.length?`<div class="card"><div class="card-title">💵 Drawer opened without a sale <span class="pill pending">${R.drawerOpens.length}</span></div>${R.drawerOpens.map(d=>`<div class="line"><span>${timeStr(new Date(d.opened_at))} · <b>${esc(d.staff_name||'-')}</b></span><span class="muted">${esc(d.reason||'')}</span></div>`).join('')}</div>`:''}
-  ${R.free?`<div class="card"><div class="card-title">🎁 Free (tak dikira jualan) <span class="pill pending">${R.freeCount}</span></div>${Object.entries(R.free).map(([why,f])=>`<div class="line" style="background:var(--cream);font-weight:800"><span>${esc(why)}</span><b>${f.qty} item · nilai ${rm(f.value)}</b></div>`+f.list.map(x=>`<div class="line"><span class="muted" style="font-size:.8rem">${timeStr(new Date(x.created_at))} · ${esc(x.receipt_no)} · ${esc(x.staff_name||'')}${String(x.payment_detail||'').includes(' · ')?' · '+esc(String(x.payment_detail).split(' · ').slice(1).join(' · ')):''}<br>${(x.items||[]).map(i=>i.qty+'× '+esc(i.name)).join(', ')}</span></div>`).join('')).join('')}</div>`:''}
+  ${R.free?`<div class="card"><div class="card-title">🎁 Free (tak dikira jualan) <span class="pill pending">${R.freeCount}</span></div>${Object.entries(R.free).map(([why,f])=>`<div class="line" style="background:var(--cream);font-weight:800"><span>${esc(why)}</span><b>${f.qty} item · nilai ${rm(f.value)}</b></div>`+f.list.map(({s:x,i})=>`<div class="line"><span class="muted" style="font-size:.8rem">${timeStr(new Date(x.created_at))} · ${esc(x.receipt_no)} · <b>${esc(i.free_by||x.staff_name||'')}</b>${i.free_note?' · '+esc(i.free_note):''}</span><b style="font-size:.85rem">${i.qty}× ${esc(i.name)}</b></div>`).join('')).join('')}</div>`:''}
   ${(R.voids||[]).length?`<div class="card"><div class="card-title">Voided Sales <span class="pill void">${R.voids.length}</span></div>${R.voids.map(v=>`<div class="list-item"><div class="li-main"><div class="li-title">${esc(v.receipt_no)} · ${rm(v.total)}</div><div class="li-meta">Sold ${timeStr(new Date(v.created_at))} by ${esc(v.staff_name||'-')} · Voided by <b>${esc(v.voided_by||'-')}</b>${v.voided_at?' at '+timeStr(new Date(v.voided_at)):''} · ${esc(v.void_reason||'')}</div></div></div>`).join('')}</div>`:''}
   <div class="card"><div class="card-title">Items Sold</div>${!R.items.length?'<div class="empty">None.</div>':[['daifuku','Daifuku'],['bites','Mochi Bites'],['lain','Menu lain']].map(([cat,lbl])=>{const its=R.items.filter(i=>cat==='lain'?(i.cat!=='daifuku'&&i.cat!=='bites'):i.cat===cat);return its.length?`<div class="line" style="background:var(--cream);font-weight:800"><span>${lbl}</span><b>${its.reduce((a,i)=>a+i.qty,0)} · ${rm(its.reduce((a,i)=>a+i.amount,0))}</b></div>`+its.map(i=>`<div class="line"><span>${esc(i.name)}</span><b>${i.qty} · ${rm(i.amount)}</b></div>`).join(''):'';}).join('')}</div>`;
   $('closeBody').innerHTML=h;updCash();updStockClose();
 }
-function freeMap(list){const m={};list.filter(s=>!s.voided&&isFree(s)).forEach(s=>(s.items||[]).forEach(i=>{m[i.key]=(m[i.key]||0)+i.qty;}));return m;}
-function paidSoldMap(list){return soldMap(list.filter(s=>!isFree(s)));}
+function freeMap(list){const m={};list.filter(s=>!s.voided).forEach(s=>(s.items||[]).forEach(i=>{if(itemFreeReason(s,i))m[i.key]=(m[i.key]||0)+i.qty;}));return m;}
+function paidSoldMap(list){return soldMap(list.map(s=>({...s,items:(s.items||[]).filter(i=>!itemFreeReason(s,i))})));}
 function buildStockClose(row,sold,free){
   if(!row||!(row.receipts||[]).length)return null;
   const rec=plainize(sumReceipts(row.receipts));sold=plainize(sold);free=plainize(free||{});const keys=[...new Set([...Object.keys(rec),...Object.keys(sold).filter(k=>!k.startsWith('lain|')),...Object.keys(free).filter(k=>!k.startsWith('lain|'))])];
@@ -909,13 +955,14 @@ function summarize(list){
   list.forEach(s=>{
     if(s._pending)R.pending++;
     if(s.voided){R.voidCount++;R.voidAmt+=+s.total||0;(R.voids=R.voids||[]).push(s);return;}
-    if(isFree(s)){const why=String(s.payment_detail||'Free').split(' · ')[0];const f=(R.free=R.free||{})[why]||(R.free[why]={qty:0,value:0,list:[]});(s.items||[]).forEach(i=>{f.qty+=i.qty;f.value+=(+i.price||0)*i.qty;});f.list.push(s);R.freeCount=(R.freeCount||0)+1;return;}
+    (s.items||[]).forEach(i=>{const why=itemFreeReason(s,i);if(!why)return;const f=(R.free=R.free||{})[why]||(R.free[why]={qty:0,value:0,list:[]});f.qty+=i.qty;f.value+=(+i.price||0)*i.qty;f.list.push({s,i});R.freeCount=(R.freeCount||0)+1;});
+    if(isFree(s))return; // a sale that was all free is not a transaction
     R.count++;R.total+=+s.total||0;R.discount+=+s.discount||0;
     (s.rewards||[]).forEach(r=>{R.rewardAmt=(R.rewardAmt||0)+(+r.amount||0);R.rewardCount=(R.rewardCount||0)+1;if(r.type==='earlybird'){const k=r.cat==='daifuku'?'Daifuku':r.cat==='bites'?'Mochi Bites':(r.item||'Freebie');(R.eb=R.eb||{})[k]=(R.eb[k]||0)+1;}});
     if(s.customer_id){R.custSales=(R.custSales||0)+1;(R.custSet=R.custSet||new Set()).add(s.customer_id);}
     Object.entries(payParts(s)).forEach(([k,v])=>{R.byPay[k]=(R.byPay[k]||0)+v;});if(s.payment_method==='split')R.splitCount=(R.splitCount||0)+1;
     if(s.payment_method==='ewallet'&&s.payment_detail)R.byWallet[s.payment_detail]=(R.byWallet[s.payment_detail]||0)+(+s.total||0);
-    (s.items||[]).forEach(i=>{const k=i.cat+'|'+i.name;const o=it[k]||(it[k]={name:i.name,cat:i.cat,qty:0,amount:0});o.qty+=i.qty;o.amount+=+i.amount||i.price*i.qty;if(i.cat==='daifuku')R.dQty+=i.qty;else if(i.cat==='bites')R.bQty+=i.qty;else R.lQty+=i.qty;});
+    (s.items||[]).forEach(i=>{if(itemFreeReason(s,i))return;const k=i.cat+'|'+i.name;const o=it[k]||(it[k]={name:i.name,cat:i.cat,qty:0,amount:0});o.qty+=i.qty;o.amount+=+i.amount||i.price*i.qty;if(i.cat==='daifuku')R.dQty+=i.qty;else if(i.cat==='bites')R.bQty+=i.qty;else R.lQty+=i.qty;});
   });
   R.total=r2(R.total);R.items=Object.values(it).sort((a,b)=>b.qty-a.qty);return R;
 }
@@ -1102,7 +1149,8 @@ function receiptLines(s){
   (s.items||[]).forEach(i=>{
     const pre=i.cat==='bites'?'Bites ':i.cat==='daifuku'?'':'';
     wrap(pre+i.name).forEach(x=>L.push({t:x}));
-    L.push({t:padLR('  '+i.qty+' x '+(+i.price).toFixed(2),(+i.amount||i.price*i.qty).toFixed(2))});
+    if(itemFreeReason(s,i))L.push({t:padLR('  '+i.qty+' x FREE ('+itemFreeReason(s,i)+')','0.00')});
+    else L.push({t:padLR('  '+i.qty+' x '+(+i.price).toFixed(2),(+i.amount||i.price*i.qty).toFixed(2))});
   });
   L.push({t:dash()});
   L.push({t:padLR('Subtotal',(+s.subtotal).toFixed(2))});
@@ -1266,7 +1314,7 @@ function custPendingStamps(id){return custQueue().filter(q=>q.customer_id===id).
 function custStamps(c){return Math.max(0,(c.stamps||0)+custPendingStamps(c.id));}
 function bdayThisMonth(c){return !!c.birth_month&&+c.birth_month===new Date().getMonth()+1;}
 function bdayAvailable(c){const y=new Date().getFullYear();const pend=custQueue().some(q=>q.customer_id===c.id&&q.birthday_year===y);return loyaltyCfg().bday&&bdayThisMonth(c)&&+c.birthday_claimed_year!==y&&!pend;}
-function daifukuInCart(){return cart.filter(c=>c.cat==='daifuku').reduce((a,c)=>a+c.qty,0);}
+function daifukuInCart(){return cart.filter(c=>c.cat==='daifuku'&&!c.free).reduce((a,c)=>a+c.qty,0);}
 function stampsEarned(items,rw,total){return Math.max(0,Math.floor((+total||0)*loyaltyCfg().perRM+1e-9));}
 
 function drawCustBar(){
@@ -1458,7 +1506,7 @@ async function custDetail(id){
   list.filter(s=>!s.voided).forEach(s=>(s.items||[]).forEach(i=>{if(i.cat!=='lain')fav[i.name]=(fav[i.name]||0)+i.qty;}));
   const top=Object.entries(fav).sort((a,b)=>b[1]-a[1]).slice(0,3);
   if($('cdFav'))$('cdFav').textContent=top.length?top.map(([n,q])=>n+' ('+q+')').join(', '):'—';
-  if($('cdSales'))$('cdSales').innerHTML=!list.length?'<div class="empty" style="padding:12px">No purchases yet.</div>':list.map(s=>`<div class="line"><span>${new Date(s.created_at).toLocaleDateString('en-GB',{day:'numeric',month:'short'})} · ${esc(s.receipt_no)} ${s.voided?'<span class="pill void">VOID</span>':''}${isFree(s)?' <span class="pill pending">🎁 FREE</span>':''}<br><span class="muted" style="font-size:.76rem">${(s.items||[]).map(i=>i.qty+'× '+esc(i.name)).join(', ')}${(s.rewards||[]).length?' · 🎁 reward used':''}</span></span><b style="${s.voided?'text-decoration:line-through;color:var(--muted)':''}">${rm(s.total)}</b></div>`).join('');
+  if($('cdSales'))$('cdSales').innerHTML=!list.length?'<div class="empty" style="padding:12px">No purchases yet.</div>':list.map(s=>`<div class="line"><span>${new Date(s.created_at).toLocaleDateString('en-GB',{day:'numeric',month:'short'})} · ${esc(s.receipt_no)} ${s.voided?'<span class="pill void">VOID</span>':''}${isFree(s)?' <span class="pill pending">🎁 FREE</span>':(s.items||[]).some(i=>i.free)?' <span class="pill pending">🎁 '+(s.items||[]).filter(i=>i.free).reduce((a,i)=>a+i.qty,0)+' free</span>':''}<br><span class="muted" style="font-size:.76rem">${(s.items||[]).map(i=>i.qty+'× '+esc(i.name)).join(', ')}${(s.rewards||[]).length?' · 🎁 reward used':''}</span></span><b style="${s.voided?'text-decoration:line-through;color:var(--muted)':''}">${rm(s.total)}</b></div>`).join('');
 }
 async function adjustStamps(id){
   const c=_custList.find(x=>x.id===id);if(!c)return;const now=custStamps(c);
@@ -1792,7 +1840,7 @@ let ebGivenToday=0;
 function countEarlyBird(list){return (list||[]).filter(s=>!s.voided).reduce((a,s)=>a+(s.rewards||[]).filter(r=>r.type==='earlybird').length,0);}
 function rewardsForSale(){return rewards.map(r=>({type:r.type,amount:r.amount,stamps:r.stamps||0,cat:r.cat||null,item:r.item||null,label:r.label||null}));}
 function pruneRewards(){
-  const qty={};cart.forEach(c=>qty[c.key]=(qty[c.key]||0)+c.qty);const used={};
+  const qty={};cart.filter(c=>!c.free).forEach(c=>qty[c.key]=(qty[c.key]||0)+c.qty);const used={};
   rewards=rewards.filter(r=>{if(!r.key)return true;used[r.key]=(used[r.key]||0)+1;return used[r.key]<=(qty[r.key]||0);});
   let freeD=daifukuInCart()-rewards.filter(r=>r.key&&r.cat==='daifuku').length;
   rewards=rewards.filter(r=>{if(r.key)return true;if(freeD>0){freeD--;return true;}return false;});
