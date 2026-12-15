@@ -109,6 +109,7 @@ button{font-family:inherit;cursor:pointer}
 .cart-list{flex:1;overflow-y:auto;padding:6px 10px}
 .c-row{display:flex;align-items:center;gap:8px;padding:10px 6px;border-bottom:1px dashed var(--border)}
 .c-info{flex:1;min-width:0}
+.gift-btn{flex:none;width:36px;height:36px;border-radius:10px;border:1.5px solid var(--border);background:#fff;font-size:1.05rem;line-height:1;padding:0}
 .c-name{font-weight:700;font-size:0.9rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .c-sub{font-size:0.74rem;color:var(--muted)}
 .qty{display:flex;align-items:center;gap:4px}
@@ -537,7 +538,7 @@ function drawCart(){
   const T=cartTotals();
   $('cartTitle').textContent=T.count?`Cart (${T.count})`:'Cart';
   const mp=$('miniPay');if(mp){mp.disabled=!cart.length;mp.textContent=cart.length?'PAY '+rm(T.total):'PAY';}
-  l.innerHTML=!cart.length?'<div class="empty">Tap a flavour to add</div>':cart.map((c,i)=>`<div class="c-row" ${c.free?'style="background:#fff7ec"':''}><div class="c-info"><div class="c-name">${esc(c.name)} <button class="link-btn" style="font-size:.95rem" title="Jadikan free" onclick="openItemFree(${i})">${c.free?'↩️':'🎁'}</button></div><div class="c-sub">${c.free?`<b style="color:var(--orange)">🎁 ${esc(c.free)}</b>${c.free_by&&c.free_by!==user.name?' · '+esc(c.free_by):''}${c.free_note?' · '+esc(c.free_note):''}`:`${c.cat==='daifuku'?'Daifuku':c.cat==='bites'?'Mochi Bites':esc(c.sub||'Other')} · ${rm(c.price)}`}</div></div><div class="qty"><button onclick="changeQty(${i},-1)">−</button><span>${c.qty}</span><button onclick="changeQty(${i},1)">+</button></div><div class="c-amt">${c.free?'FREE':(c.price*c.qty).toFixed(2)}</div></div>`).join('');
+  l.innerHTML=!cart.length?'<div class="empty">Tap a flavour to add</div>':cart.map((c,i)=>`<div class="c-row" ${c.free?'style="background:#fff7ec"':''}><div class="c-info"><div class="c-name">${esc(c.name)}</div><div class="c-sub">${c.free?`<b style="color:var(--orange)">🎁 ${esc(c.free)}</b>${c.free_by&&c.free_by!==user.name?' · '+esc(c.free_by):''}${c.free_note?' · '+esc(c.free_note):''}`:`${c.cat==='daifuku'?'Daifuku':c.cat==='bites'?'Mochi Bites':esc(c.sub||'Other')} · ${rm(c.price)}`}</div></div><button class="gift-btn" title="${c.free?'Batal free':'Jadikan free'}" onclick="openItemFree(${i})">${c.free?'↩️':'🎁'}</button><div class="qty"><button onclick="changeQty(${i},-1)">−</button><span>${c.qty}</span><button onclick="changeQty(${i},1)">+</button></div><div class="c-amt">${c.free?'FREE':(c.price*c.qty).toFixed(2)}</div></div>`).join('');
   $('cartFoot').innerHTML=`
     <div class="sum-row"><span>Subtotal</span><span>${rm(T.subtotal)}</span></div>
     ${T.freeVal?`<div class="sum-row" style="color:var(--orange)"><span>🎁 Free (nilai)</span><span>${rm(T.freeVal)}</span></div>`:''}
