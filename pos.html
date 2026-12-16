@@ -932,16 +932,16 @@ function buildStockClose(row,sold,free){
   if(!row||!(row.receipts||[]).length)return null;
   const rec=plainize(sumReceipts(row.receipts));sold=plainize(sold);free=plainize(free||{});const keys=[...new Set([...Object.keys(rec),...Object.keys(sold).filter(k=>!k.startsWith('lain|')),...Object.keys(free).filter(k=>!k.startsWith('lain|'))])];
   const hasSaved=!!row.closed||(row.discard&&Object.keys(row.discard).length);/* a saved 'all sold out' has an empty discard, so trust the closed flag */const dis=plainize(row.discard),con=plainize(row.consume);
-  const rows=keys.map(k=>{const r=rec[k]||0,so=sold[k]||0,fr=free[k]||0,left=r-so-fr;return{k,name:keyName(k),cat:k.split('|')[0],rec:r,sold:so,free:fr,left,buang:hasSaved?(dis[k]||0):Math.max(0,left),makan:hasSaved?(con[k]||0):0};});
+  const rows=keys.map(k=>{const r=rec[k]||0,so=sold[k]||0,fr=free[k]||0,left=r-so-fr;return{k,name:keyName(k),cat:k.split('|')[0],rec:r,sold:so,free:fr,left,buang:hasSaved?(dis[k]||0):0,makan:hasSaved?(con[k]||0):0};});
   rows.sort((a,b)=>a.cat===b.cat?0:a.cat==='daifuku'?-1:1);
   return {row,rows,saved:!!row.closed};
 }
 function stockCloseHtml(){
   const S=window._closeStock;
   if(!S)return `<div class="card"><div class="card-title">Stock & Wastage</div><div class="note">No stock received on this date, so stock is not tracked. Use the Stock In tab when stock arrives.</div></div>`;
-  return `<div class="card"><div class="card-title">Stock & Wastage <span class="muted" style="font-size:.75rem;font-weight:600">${S.saved?'✓ saved':'All leftovers are discarded at end of day'}</span></div>
+  return `<div class="card"><div class="card-title">Stock & Wastage <span class="muted" style="font-size:.75rem;font-weight:600">${S.saved?'✓ saved':'Isi Discard ikut lebihan yang betul-betul dibuang. Sold out = biar 0.'}</span></div>
   <div class="btn-row" style="margin:0 0 10px"><button class="btn outline" onclick="allSoldOut()">✅ Semua sold out (Discard 0)</button></div>
-  <div style="overflow-x:auto"><table class="tbl"><tr><th>Flavour</th><th>In</th><th>Sold</th><th>Free<br>(POS)</th><th>Left</th><th>Discard</th><th>Lain-lain<br>(tak key in)</th><th>Diff</th></tr>
+  <div style="overflow-x:auto"><table class="tbl"><tr><th>Item</th><th>In</th><th>Sold</th><th>Free<br>(POS)</th><th>Left</th><th>Discard</th><th>Lain-lain<br>(tak key in)</th><th>Diff</th></tr>
   ${['daifuku','bites'].map(cat=>{const rs=S.rows.filter(r=>r.cat===cat);if(!rs.length)return'';return`<tr class="sec"><td colspan="8">${cat==='daifuku'?'Daifuku (pcs)':'Mochi Bites — plain (pack)'}</td></tr>`+rs.map(r=>{const i=S.rows.indexOf(r);return`<tr><td>${esc(r.name)}</td><td>${r.rec}</td><td>${r.sold}</td><td>${r.free||''}</td><td><b>${r.left}</b></td><td>${stp(i,'buang')}</td><td>${stp(i,'makan')}</td><td id="bz${i}"></td></tr>`;}).join('');}).join('')}
   </table></div><div id="stkCloseSum" style="margin-top:10px"></div>
   <p class="note">Left = In − Sold − Free. Free (POS) = staff makan / PR / giveaway / sample yang ditekan masa checkout. Lain-lain = yang terlepas key in. Diff bukan 0 bermaksud jualan tak direkod, salah tekan perisa, atau salah kira.</p></div>`;
@@ -952,13 +952,19 @@ function allSoldOut(){const S=window._closeStock;if(!S)return;S.rows.forEach((r,
 function stockCloseTotals(){
   const S=window._closeStock;if(!S)return null;const p={daifuku:+settings.daifuku_price||0,bites:+settings.bites_price||0};
   const t={dBuang:0,bBuang:0,dMakan:0,bMakan:0,amt:0,makanAmt:0,diffItems:0};
-  S.rows.forEach(r=>{const bz=r.left-r.buang-r.makan;if(bz!==0)t.diffItems++;if(r.cat==='daifuku'){t.dBuang+=r.buang;t.dMakan+=r.makan;}else{t.bBuang+=r.buang;t.bMakan+=r.makan;}t.amt+=r.buang*(p[r.cat]||0);t.makanAmt+=r.makan*(p[r.cat]||0);});
-  t.amt=r2(t.amt);t.makanAmt=r2(t.makanAmt);return t;
+  t.dShort=0;t.bShort=0;t.dOver=0;t.bOver=0;t.shortAmt=0;t.overAmt=0;
+  S.rows.forEach(r=>{const bz=r.left-r.buang-r.makan;if(bz!==0)t.diffItems++;
+    if(bz>0){if(r.cat==='daifuku')t.dShort+=bz;else t.bShort+=bz;t.shortAmt+=bz*(p[r.cat]||0);} // stock that should be here but isn't, and was not sold or recorded
+    if(bz<0){if(r.cat==='daifuku')t.dOver+=-bz;else t.bOver+=-bz;t.overAmt+=-bz*(p[r.cat]||0);}if(r.cat==='daifuku'){t.dBuang+=r.buang;t.dMakan+=r.makan;}else{t.bBuang+=r.buang;t.bMakan+=r.makan;}t.amt+=r.buang*(p[r.cat]||0);t.makanAmt+=r.makan*(p[r.cat]||0);});
+  t.amt=r2(t.amt);t.makanAmt=r2(t.makanAmt);t.shortAmt=r2(t.shortAmt);t.overAmt=r2(t.overAmt);return t;
 }
 function updStockClose(){
   const S=window._closeStock;if(!S)return;
   S.rows.forEach((r,i)=>{const el=$('bz'+i);if(!el)return;const bz=r.left-r.buang-r.makan;el.innerHTML=bz===0?'<span style="color:var(--green-dark);font-weight:800">✓</span>':`<span style="color:var(--red);font-weight:800">${bz>0?'+':''}${bz}</span>`;});
-  const t=stockCloseTotals();const el=$('stkCloseSum');if(el)el.innerHTML=`<div class="line"><span>Discarded</span><b>${t.dBuang} pcs · ${t.bBuang} pack · ${rm(t.amt)}</b></div><div class="line"><span>Giveaway / sample</span><b>${t.dMakan} pcs · ${t.bMakan} pack</b></div>${t.diffItems?`<div class="line"><span>Flavours with diff</span><b style="color:var(--red)">${t.diffItems}</b></div>`:''}`;
+  const t=stockCloseTotals();const el=$('stkCloseSum');if(el)el.innerHTML=`<div class="line"><span>Discarded</span><b>${t.dBuang} pcs · ${t.bBuang} pack · ${rm(t.amt)}</b></div><div class="line"><span>Lain-lain (tak key in)</span><b>${t.dMakan} pcs · ${t.bMakan} pack</b></div>
+  ${t.shortAmt?`<div class="line" style="background:#fdecec;border-radius:8px;padding:8px 10px"><span style="color:var(--red);font-weight:800">⚠️ Stok tak tally (short)</span><b style="color:var(--red)">${t.dShort} pcs + ${t.bShort} pack = ${rm(t.shortAmt)}</b></div>`:''}
+  ${t.overAmt?`<div class="line" style="background:#fff7ec;border-radius:8px;padding:8px 10px"><span style="color:var(--orange);font-weight:800">Stok lebih dari rekod</span><b style="color:var(--orange)">${t.dOver} pcs + ${t.bOver} pack = ${rm(t.overAmt)}</b></div>`:''}
+  ${!t.diffItems?'<div class="line"><span>Stok</span><b style="color:var(--green-dark)">✓ Tally</b></div>':''}`;
 }
 function summarize(list){
   const R={total:0,count:0,dQty:0,bQty:0,lQty:0,byPay:{},byWallet:{},discount:0,voidCount:0,voidAmt:0,items:[],pending:0};
@@ -987,7 +993,7 @@ async function saveClosing(){
   if(c.cnt===null)return toast('Enter the cash counted','error');
   const row={close_date:closeDate,opening_float:c.fl,cash_counted:c.cnt,expected_cash:c.expected,cash_diff:c.diff,total_sales:R.total,txn_count:R.count,by_payment:R.byPay,items:R.items,notes:$('closeNote').value.trim(),staff_id:String(user.id),staff_name:user.name};
   const S=window._closeStock;
-  if(S){const t=stockCloseTotals();if(t.diffItems&&!confirm(t.diffItems+' flavour(s) have a stock difference. Save anyway?'))return;
+  if(S){const t=stockCloseTotals();if(t.diffItems&&!confirm((t.shortAmt?'Stok short '+t.dShort+' pcs + '+t.bShort+' pack ('+rm(t.shortAmt)+'). ':'')+(t.overAmt?'Stok lebih '+t.dOver+' pcs + '+t.bOver+' pack. ':'')+'Save anyway?'))return;
     const discard={},consume={};S.rows.forEach(r=>{if(r.buang)discard[r.k]=r.buang;if(r.makan)consume[r.k]=r.makan;});
     const {error:se}=await sb.from('mm_pos_stock_days').update({discard,consume,discard_amount:t.amt,consume_amount:t.makanAmt,closed:true,updated_at:new Date().toISOString()}).eq('stock_date',closeDate);
     if(se)return toast('Failed to save stock: '+se.message,'error');}
@@ -1404,7 +1410,7 @@ function printSummary(){
     {t:padLR('Float',c.fl.toFixed(2))},{t:padLR('Expected cash',c.expected.toFixed(2))},
     ...(c.cnt!==null?[{t:padLR('Cash counted',c.cnt.toFixed(2))},{t:padLR('Difference',c.diff.toFixed(2)),b:1}]:[]),
     {t:dash()},...[['daifuku','DAIFUKU (pcs)'],['bites','MOCHI BITES (pack)'],['lain','MENU LAIN']].flatMap(([cat,lbl])=>{const its=R.items.filter(i=>cat==='lain'?(i.cat!=='daifuku'&&i.cat!=='bites'):i.cat===cat);return its.length?[{t:lbl+' - '+its.reduce((a,i)=>a+i.qty,0),b:1},...its.map(i=>({t:padLR(' '+i.name.slice(0,W()-9),String(i.qty))})),{t:''}]:[];}),{t:dash()},
-    ...(window._closeStock?(()=>{const t=stockCloseTotals();return[{t:'WASTAGE',b:1},{t:padLR('Discard Daifuku',String(t.dBuang))},{t:padLR('Discard Bites',String(t.bBuang))},{t:padLR('Discard value','RM '+t.amt.toFixed(2))},{t:padLR('Eaten/sample',t.dMakan+' pcs / '+t.bMakan+' pk')},{t:dash()}];})():[]),
+    ...(window._closeStock?(()=>{const t=stockCloseTotals();return[{t:'WASTAGE',b:1},{t:padLR('Discard Daifuku',String(t.dBuang))},{t:padLR('Discard Bites',String(t.bBuang))},{t:padLR('Discard value','RM '+t.amt.toFixed(2))},{t:padLR('Lain-lain',t.dMakan+' pcs / '+t.bMakan+' pk')},...(t.shortAmt?[{t:padLR('STOK SHORT',t.dShort+' pcs / '+t.bShort+' pk'),b:1},{t:padLR('Nilai short','RM '+t.shortAmt.toFixed(2)),b:1}]:[]),...(t.overAmt?[{t:padLR('Stok lebih',t.dOver+' pcs / '+t.bOver+' pk')}]:[]),...(!t.diffItems?[{t:padLR('Stok','TALLY')}]:[]),{t:dash()}];})():[]),
     {t:'By: '+user.name},{t:new Date().toLocaleString('en-GB')}];
   printBytes(escpos(L));
 }
