@@ -453,6 +453,7 @@ function tilesFor(cat){
   const q=search.trim().toLowerCase();
   let list;
   if(cat==='lain'||cat.startsWith('lain:')){const c=cat.split(':')[1];list=menu.lain.filter(i=>!c||(LAIN_CATS[i.category]?i.category:'lain')===c).map(i=>({key:'lain|'+i.id,name:i.name,price:i.price,cat:'lain',sub:LAIN_CATS[i.category]||'Other',lc:LAIN_CATS[i.category]?i.category:'lain'}));}
+  else if(cat==='daifuku'&&dSingle())list=[{key:'daifuku|Daifuku',name:'Daifuku',price:priceFor('daifuku'),cat:'daifuku'}];
   else list=menu[cat].map(n=>({key:cat+'|'+n,name:n,price:priceFor(cat),cat}));
   return q?list.filter(t=>t.name.toLowerCase().includes(q)):list;
 }
@@ -707,12 +708,16 @@ function stockTracking(){return stock.date===dateStr()&&stock.receipts.length>0;
 function sumReceipts(receipts){const m={};(receipts||[]).forEach(r=>Object.entries(r.items||{}).forEach(([k,q])=>{m[k]=(m[k]||0)+(+q||0);}));return m;}
 // Bites arrive as plain packs; flavour is added at the shop, so all Bites share one plain stock.
 const PLAIN='bites|__plain__';
-function keyName(k){return k===PLAIN?'Bites Plain':k.split('|')[1];}
-function plainize(m){const o={};Object.entries(m||{}).forEach(([k,q])=>{const kk=k.startsWith('bites|')?PLAIN:k;o[kk]=(o[kk]||0)+(+q||0);});return o;}
+// Daifuku is sold and stocked as ONE item (Dec 2026: per-flavour counts never tallied). Older per-flavour records fold into it.
+const DPLAIN='daifuku|__plain__';
+function dSingle(){return settings.daifuku_single!==false;}
+function toPlain(k){return k.startsWith('bites|')?PLAIN:(dSingle()&&k.startsWith('daifuku|'))?DPLAIN:k;}
+function keyName(k){return k===PLAIN?'Bites Plain':k===DPLAIN?'Daifuku':k.split('|')[1];}
+function plainize(m){const o={};Object.entries(m||{}).forEach(([k,q])=>{const kk=toPlain(k);o[kk]=(o[kk]||0)+(+q||0);});return o;}
 function stockLeft(key){
   const rec=plainize(sumReceipts(stock.receipts));const sold=plainize(soldToday);
-  const kk=key.startsWith('bites|')?PLAIN:key;
-  const inCart=cart.filter(c=>(c.key.startsWith('bites|')?PLAIN:c.key)===kk).reduce((a,c)=>a+c.qty,0);
+  const kk=toPlain(key);
+  const inCart=cart.filter(c=>toPlain(c.key)===kk).reduce((a,c)=>a+c.qty,0);
   return (rec[kk]||0)-(sold[kk]||0)-inCart;}
 function soldMap(list){const m={};list.filter(s=>!s.voided).forEach(s=>(s.items||[]).forEach(i=>{m[i.key]=(m[i.key]||0)+i.qty;}));return m;}
 async function loadStock(){
@@ -739,7 +744,7 @@ async function loadKedaiOrder(d){
   let o;try{o=JSON.parse(data.notes);}catch(e){return {order:null,reason:'noorder'};}
   if(o.offDays&&o.offDays[dk])return {order:{},reason:'offday'};
   const m={};
-  ['daifuku','bites'].forEach(cat=>Object.entries(o[cat]||{}).forEach(([name,days])=>{const q=+((days||{})[dk])||0;if(q>0&&!(cat==='daifuku'&&flavourOff['daifuku|'+name])){const k=cat==='bites'?PLAIN:cat+'|'+name;m[k]=(m[k]||0)+q;}}));
+  ['daifuku','bites'].forEach(cat=>Object.entries(o[cat]||{}).forEach(([name,days])=>{const q=+((days||{})[dk])||0;if(q>0&&!(cat==='daifuku'&&flavourOff['daifuku|'+name])){const k=toPlain(cat+'|'+name);m[k]=(m[k]||0)+q;}}));
   // The Internal App orders Bites as one total per day (bitesTotal); older orders used per-flavour Bites, read above as a fallback.
   if(o.bitesTotal&&o.bitesTotal[dk]!==undefined){const q=+o.bitesTotal[dk]||0;if(q>0)m[PLAIN]=q;else delete m[PLAIN];}
   return {order:m,reason:Object.keys(m).length?'ok':'empty'};
@@ -753,7 +758,7 @@ async function renderStock(){
   stkForm=null;drawStock();
 }
 function stockKeys(){
-  const keys=[...menu.daifuku.map(n=>'daifuku|'+n),PLAIN];
+  const keys=dSingle()?[DPLAIN,PLAIN]:[...menu.daifuku.map(n=>'daifuku|'+n),PLAIN];
   Object.keys(stkOrder||{}).forEach(k=>{if(!keys.includes(k))keys.push(k);});
   Object.keys(plainize(sumReceipts(stock.receipts))).forEach(k=>{if(!keys.includes(k))keys.push(k);});
   return keys;
