@@ -915,6 +915,10 @@ async function renderClose(){
   <button class="btn outline" style="width:100%;margin-top:6px" onclick="const d=$('denomBox');d.style.display=d.style.display==='none'?'block':'none'">🧮 Kira ikut keping duit</button>
   <div id="denomBox" style="display:none">${denomHtml()}</div>
   <div id="cashRes"></div>
+  <div class="card-title" style="margin-top:18px">🔳 QR Check</div>
+  <div class="line"><span>QR system total (POS)</span><b>${rm(qrSystem(R))}</b></div>
+  <div class="fg" style="margin-top:10px"><label class="label">QR report total (dari bank app / soundbox)</label><input class="input" id="qrRepIn" type="number" inputmode="decimal" step="0.01" min="0" value="${prev?.by_payment?.qr_report??''}" placeholder="0.00" oninput="updQr()"></div>
+  <div id="qrRes" style="margin-bottom:10px"></div>
   <div class="fg"><label class="label">Notes</label><input class="input" id="closeNote" value="${esc(prev?.notes||'')}" placeholder="Optional"></div>
   <div class="btn-row"><button class="btn outline" onclick="printSummary()">🖨️ Print Report</button><button class="btn green" onclick="saveClosing()">${prev?'Update Close Shop':'Save Close Shop'}</button></div>
   ${prev?`<p class="note">Last saved by ${esc(prev.staff_name)} on ${new Date(prev.created_at).toLocaleString('en-GB')}</p>`:''}
@@ -924,7 +928,7 @@ async function renderClose(){
   ${(R.voids||[]).length?`<div class="card"><div class="card-title">Voided Sales <span class="pill void">${R.voids.length}</span></div>${R.voids.map(v=>`<div class="list-item"><div class="li-main"><div class="li-title">${esc(v.receipt_no)} · ${rm(v.total)}</div><div class="li-meta">Sold ${timeStr(new Date(v.created_at))} by ${esc(v.staff_name||'-')} · Voided by <b>${esc(v.voided_by||'-')}</b>${v.voided_at?' at '+timeStr(new Date(v.voided_at)):''} · ${esc(v.void_reason||'')}</div></div></div>`).join('')}</div>`:''}
   <div class="card"><div class="card-title">Items Sold</div>${!R.items.length?'<div class="empty">None.</div>':[['daifuku','Daifuku'],['bites','Mochi Bites'],['lain','Menu lain']].map(([cat,lbl])=>{const its=R.items.filter(i=>cat==='lain'?(i.cat!=='daifuku'&&i.cat!=='bites'):i.cat===cat);return its.length?`<div class="line" style="background:var(--cream);font-weight:800"><span>${lbl}</span><b>${its.reduce((a,i)=>a+i.qty,0)} · ${rm(its.reduce((a,i)=>a+i.amount,0))}</b></div>`+its.map(i=>`<div class="line"><span>${esc(i.name)}</span><b>${i.qty} · ${rm(i.amount)}</b></div>`).join(''):'';}).join('')}</div>`;
   h+=attCloseHtml(await attP);
-  $('closeBody').innerHTML=h;updCash();updStockClose();
+  $('closeBody').innerHTML=h;updCash();updQr();updStockClose();
 }
 function freeMap(list){const m={};list.filter(s=>!s.voided).forEach(s=>(s.items||[]).forEach(i=>{if(itemFreeReason(s,i))m[i.key]=(m[i.key]||0)+i.qty;}));return m;}
 function paidSoldMap(list){return soldMap(list.map(s=>({...s,items:(s.items||[]).filter(i=>!itemFreeReason(s,i))})));}
@@ -988,10 +992,17 @@ function denomHtml(){return `<div class="denoms">${DENOMS.map(v=>`<div class="d"
 function denomSum(){let t=DENOMS.reduce((a,v)=>a+v*(parseInt($('dn'+v).value)||0),0)+(parseFloat($('dnCoin').value)||0);t=r2(t);$('dnTot').textContent=rm(t);$('countIn').value=t.toFixed(2);updCash();}
 function cashCalc(){const R=window._closeSum||{byPay:{}};const fl=parseFloat($('floatIn')?.value)||0;const cnt=parseFloat($('countIn')?.value);const expected=r2(fl+(R.byPay.cash||0));return{fl,cnt:isNaN(cnt)?null:r2(cnt),expected,diff:isNaN(cnt)?null:r2(cnt-expected)};}
 function updCash(){const c=cashCalc();const el=$('cashRes');if(!el)return;el.innerHTML=`<div class="line"><span>Expected cash (float + cash sales)</span><b>${rm(c.expected)}</b></div>${c.diff===null?'':`<div class="line"><span>Difference</span><b style="color:${Math.abs(c.diff)<0.01?'var(--green-dark)':c.diff<0?'var(--red)':'var(--orange)'}">${Math.abs(c.diff)<0.01?'Exact ✓':(c.diff<0?'Short ':'Over ')+rm(Math.abs(c.diff))}</b></div>`}`;}
+// QR check: what the POS recorded as QR against the total the bank reports. Kept inside by_payment (qr_report, qr_diff), so no new table columns.
+function qrSystem(R){const b=(R&&R.byPay)||{};return r2((b.duitnow||0)+(b.ewallet||0));}
+function qrCalc(){const sys=qrSystem(window._closeSum);const v=parseFloat($('qrRepIn')?.value);const rep=isNaN(v)?null:r2(v);return{sys,rep,diff:rep===null?null:r2(rep-sys)};}
+function updQr(){const q=qrCalc();const el=$('qrRes');if(!el)return;if(q.diff===null){el.innerHTML='';return;}const ok=Math.abs(q.diff)<0.01;
+  el.innerHTML=`<div class="line"><span>QR difference</span><b style="color:${ok?'var(--green-dark)':q.diff<0?'var(--red)':'var(--orange)'}">${ok?'Exact ✓':(q.diff<0?'Short ':'Over ')+rm(Math.abs(q.diff))}</b></div>${ok?'':`<p class="note">${q.diff<0?'Duit masuk bank kurang dari rekod POS.':'Duit masuk bank lebih dari rekod POS.'} Semak satu-satu di History → QR.</p>`}`;}
 async function saveClosing(){
   const R=window._closeSum;const c=cashCalc();
   if(c.cnt===null)return toast('Enter the cash counted','error');
-  const row={close_date:closeDate,opening_float:c.fl,cash_counted:c.cnt,expected_cash:c.expected,cash_diff:c.diff,total_sales:R.total,txn_count:R.count,by_payment:R.byPay,items:R.items,notes:$('closeNote').value.trim(),staff_id:String(user.id),staff_name:user.name};
+  const q=qrCalc();
+  if(q.rep===null&&q.sys>0&&!confirm('QR report total belum isi (QR system '+rm(q.sys)+'). Save anyway?'))return;
+  const row={close_date:closeDate,opening_float:c.fl,cash_counted:c.cnt,expected_cash:c.expected,cash_diff:c.diff,total_sales:R.total,txn_count:R.count,by_payment:q.rep===null?R.byPay:{...R.byPay,qr_report:q.rep,qr_diff:q.diff},items:R.items,notes:$('closeNote').value.trim(),staff_id:String(user.id),staff_name:user.name};
   const S=window._closeStock;
   if(S){const t=stockCloseTotals();if(t.diffItems&&!confirm((t.shortAmt?'Stok short '+t.dShort+' pcs + '+t.bShort+' pack ('+rm(t.shortAmt)+'). ':'')+(t.overAmt?'Stok lebih '+t.dOver+' pcs + '+t.bOver+' pack. ':'')+'Save anyway?'))return;
     const discard={},consume={};S.rows.forEach(r=>{if(r.buang)discard[r.k]=r.buang;if(r.makan)consume[r.k]=r.makan;});
@@ -1398,7 +1409,7 @@ function testPrint(){
   printBytes(escpos(L));
 }
 function printSummary(){
-  const R=window._closeSum;if(!R)return;const c=cashCalc();
+  const R=window._closeSum;if(!R)return;const c=cashCalc(),q=qrCalc();
   const L=[{t:settings.shop_name||'Mika Mochi',big:1,c:1,b:1},{t:'CLOSE SHOP REPORT',c:1,b:1},{t:closeDate,c:1},{t:dash()},
     {t:padLR('Transactions',String(R.count))},{t:padLR('Daifuku (pcs)',String(R.dQty))},{t:padLR('Mochi Bites',String(R.bQty))},{t:padLR('Other',String(R.lQty))},{t:dash()},
     ...[...PAY_KEYS,...(R.byPay.ewallet?['ewallet']:[])].map(k=>({t:padLR(k==='duitnow'?'QR':PAY_LABELS[k],(R.byPay[k]||0).toFixed(2))})),
@@ -1409,6 +1420,7 @@ function printSummary(){
     {t:padLR('TOTAL','RM '+R.total.toFixed(2),Math.floor(W()/2)),big:1,b:1},{t:dash()},
     {t:padLR('Float',c.fl.toFixed(2))},{t:padLR('Expected cash',c.expected.toFixed(2))},
     ...(c.cnt!==null?[{t:padLR('Cash counted',c.cnt.toFixed(2))},{t:padLR('Difference',c.diff.toFixed(2)),b:1}]:[]),
+    {t:dash()},{t:padLR('QR system',q.sys.toFixed(2))},...(q.rep!==null?[{t:padLR('QR report',q.rep.toFixed(2))},{t:padLR('QR difference',q.diff.toFixed(2)),b:1}]:[{t:padLR('QR report','-')}]),
     {t:dash()},...[['daifuku','DAIFUKU (pcs)'],['bites','MOCHI BITES (pack)'],['lain','MENU LAIN']].flatMap(([cat,lbl])=>{const its=R.items.filter(i=>cat==='lain'?(i.cat!=='daifuku'&&i.cat!=='bites'):i.cat===cat);return its.length?[{t:lbl+' - '+its.reduce((a,i)=>a+i.qty,0),b:1},...its.map(i=>({t:padLR(' '+i.name.slice(0,W()-9),String(i.qty))})),{t:''}]:[];}),{t:dash()},
     ...(window._closeStock?(()=>{const t=stockCloseTotals();return[{t:'WASTAGE',b:1},{t:padLR('Discard Daifuku',String(t.dBuang))},{t:padLR('Discard Bites',String(t.bBuang))},{t:padLR('Discard value','RM '+t.amt.toFixed(2))},{t:padLR('Lain-lain',t.dMakan+' pcs / '+t.bMakan+' pk')},...(t.shortAmt?[{t:padLR('STOK SHORT',t.dShort+' pcs / '+t.bShort+' pk'),b:1},{t:padLR('Nilai short','RM '+t.shortAmt.toFixed(2)),b:1}]:[]),...(t.overAmt?[{t:padLR('Stok lebih',t.dOver+' pcs / '+t.bOver+' pk')}]:[]),...(!t.diffItems?[{t:padLR('Stok','TALLY')}]:[]),{t:dash()}];})():[]),
     {t:'By: '+user.name},{t:new Date().toLocaleString('en-GB')}];
