@@ -1026,6 +1026,35 @@ let booths = [
   {id:'booth_setia_alam', name:'Booth Setia Alam'},
   {id:'booth_tour', name:'Booth Tour'},
 ];
+// Cafe-only items in the Production Order (qty per day, default 0). Stored in the order as cafeItems[id][dayKey].
+const CAFE_ITEMS = [
+  { id: 'sukiyaki_beef_bowl', name: 'Sukiyaki Beef Rice Bowl', icon: '🍱', unit: 'bowl' }
+];
+let cafeBoothId = null;
+async function loadCafeBoothId() {
+  const { data, error } = await sb.from('mm_pos_settings').select('value').eq('key', 'pos_booth_id').maybeSingle();
+  if (!error) cafeBoothId = data?.value || null;
+}
+// Only the shop booth (set in POS Settings) orders cafe items; if it isn't set, show them for every booth.
+function showCafeItems(boothId) { return !cafeBoothId || String(cafeBoothId) === String(boothId); }
+function cafeQty(order, id, dayKey) { return order?.offDays?.[dayKey] ? 0 : (parseInt(order?.cafeItems?.[id]?.[dayKey]) || 0); }
+function cafeItemsText(order, dayKey) {
+  return CAFE_ITEMS.map(it => { const q = cafeQty(order, it.id, dayKey); return q ? ` • ${it.icon} ${q} ${it.unit}` : ''; }).join('');
+}
+function setCafeQty(id, dayKey, val) {
+  const o = window._currentBoothOrder;
+  if (!o) return;
+  if (!o.cafeItems) o.cafeItems = {};
+  if (!o.cafeItems[id]) o.cafeItems[id] = {};
+  const v = Math.max(0, parseInt(val) || 0);
+  o.cafeItems[id][dayKey] = v;
+  const el = document.getElementById(`qc_${id}_${dayKey}`);
+  if (el) el.value = v;
+  const t = document.getElementById(`dtTotalC_${id}_${dayKey}`);
+  if (t) t.textContent = v;
+}
+function adjCafeQty(id, dayKey, delta) { setCafeQty(id, dayKey, cafeQty(window._currentBoothOrder, id, dayKey) + delta); }
+
 let prodOrderTab = 'order';
 let prodOrderWeek = '';
 let prodSheetFrom = '';
@@ -1243,6 +1272,7 @@ async function renderProdOrder() {
   await loadBooths();
   await loadFlavourList();
   await loadFlavourStatus();
+  await loadCafeBoothId();
   if (!prodOrderWeek) prodOrderWeek = getWeekStart();
   if (!prodOrderBooth && booths.length) prodOrderBooth = booths[0].id;
   const weekDates = getWeekDatesInt(prodOrderWeek);
@@ -1357,13 +1387,34 @@ async function renderProdOrder() {
       }
       html += `</div>`;
 
+      // Cafe items (shop booth only)
+      const cafeOn = showCafeItems(prodOrderBooth);
+      if (cafeOn) {
+        html += `<div style="font-weight:700;font-size:0.82rem;color:var(--pink);margin-bottom:7px;">🍱 Menu Kafe</div>`;
+        html += `<div style="background:white;border-radius:var(--r);border:1px solid var(--border);overflow:hidden;margin-bottom:16px;">`;
+        CAFE_ITEMS.forEach(it => {
+          html += `<div style="display:flex;align-items:center;justify-content:space-between;padding:8px 12px;">
+          <span style="font-size:0.82rem;font-weight:600;flex:1;">${it.name} <span style="color:var(--muted);font-weight:400;">(${it.unit})</span></span>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <button onclick="adjCafeQty('${it.id}','${key}',-5)" style="width:26px;height:26px;border-radius:6px;border:none;background:#f0f0f0;font-size:0.75rem;cursor:pointer;font-weight:700;">-5</button>
+            <button onclick="adjCafeQty('${it.id}','${key}',-1)" style="width:26px;height:26px;border-radius:50%;border:none;background:var(--border);font-size:0.9rem;cursor:pointer;">−</button>
+            <input id="qc_${it.id}_${key}" type="number" value="${cafeQty(orderData, it.id, key)}" min="0" inputmode="numeric" onchange="setCafeQty('${it.id}','${key}',this.value)" style="width:56px;text-align:center;border:1.5px solid var(--border);border-radius:6px;padding:4px;font-size:0.9rem;font-weight:800;">
+            <button onclick="adjCafeQty('${it.id}','${key}',1)" style="width:26px;height:26px;border-radius:50%;border:none;background:var(--pink);color:white;font-size:0.9rem;cursor:pointer;">+</button>
+            <button onclick="adjCafeQty('${it.id}','${key}',5)" style="width:26px;height:26px;border-radius:6px;border:none;background:var(--pink-pale);color:var(--pink);font-size:0.75rem;cursor:pointer;font-weight:700;">+5</button>
+          </div>
+        </div>`;
+        });
+        html += `</div>`;
+      }
+
       // Live total summary for this day
       let totalD = 0;
       DAIFUKU_FLAVOURS.forEach(f => { if (isFlavourActive('daifuku', f.name)) totalD += (orderData.daifuku?.[f.name]?.[key] ?? 5); });
       const totalB = orderData.bitesTotal?.[key] ?? 40;
-      html += `<div id="dayTotalSummary_${key}" style="background:var(--pink-pale);border-radius:var(--r);padding:10px 14px;margin-bottom:16px;display:flex;justify-content:space-around;font-weight:800;font-size:0.85rem;color:var(--pink-dark);">
+      html += `<div id="dayTotalSummary_${key}" style="background:var(--pink-pale);border-radius:var(--r);padding:10px 14px;margin-bottom:16px;display:flex;justify-content:space-around;flex-wrap:wrap;gap:4px 12px;font-weight:800;font-size:0.85rem;color:var(--pink-dark);">
         <span>🍡 Total Daifuku: <span id="dtTotalD_${key}">${totalD}</span> pcs</span>
         <span>📦 Total Bites: <span id="dtTotalB_${key}">${totalB}</span> pack</span>
+        ${cafeOn ? CAFE_ITEMS.map(it => `<span>${it.icon} ${it.name}: <span id="dtTotalC_${it.id}_${key}">${cafeQty(orderData, it.id, key)}</span> ${it.unit}</span>`).join('') : ''}
       </div>`;
 
       html += `</div>`;
@@ -1470,9 +1521,11 @@ async function renderProdOrder() {
           dayTotalB += orderBitesQty;
         });
 
+        const cafeTotals = CAFE_ITEMS.map(it => ({ ...it, qty: allOrders.reduce((s, o) => s + cafeQty(o, it.id, key), 0) })).filter(it => it.qty > 0);
+
         html += `<div style="background:linear-gradient(135deg,var(--pink),var(--pink-dark));color:white;border-radius:var(--r);padding:12px 14px;margin-bottom:10px;">
           <div style="font-weight:800;font-size:0.95rem;">📅 ${label} — ${fmtDateShortInt(date)}</div>
-          <div style="font-size:0.78rem;opacity:0.85;margin-top:3px;">🍡 ${dayTotalD} pcs Daifuku • 📦 ${dayTotalB} pack Bites</div>
+          <div style="font-size:0.78rem;opacity:0.85;margin-top:3px;">🍡 ${dayTotalD} pcs Daifuku • 📦 ${dayTotalB} pack Bites${cafeTotals.map(it => ` • ${it.icon} ${it.qty} ${it.unit}`).join('')}</div>
         </div>`;
 
         // By booth breakdown
@@ -1487,11 +1540,23 @@ async function renderProdOrder() {
             DAIFUKU_FLAVOURS.forEach(f=>{if(isFlavourActive('daifuku',f.name))bD+=order.daifuku?.[f.name]?.[key]||0;});
             bB = order.bitesTotal?.[key];
             if (bB === undefined) { bB = 0; BITES_FLAVOURS.forEach(f=>{bB+=order.bites?.[f.name]?.[key]||0;}); }
-            html += `<div style="font-size:0.76rem;color:var(--muted);">🍡 ${bD}pcs • 📦 ${bB}pack</div>`;
+            html += `<div style="font-size:0.76rem;color:var(--muted);">🍡 ${bD}pcs • 📦 ${bB}pack${cafeItemsText(order, key)}</div>`;
           }
           html += `</div>`;
         });
         html += `</div>`;
+
+        // Cafe items
+        if (cafeTotals.length) {
+          html += `<div class="card" style="margin-bottom:8px;"><div class="card-title">🍱 Menu Kafe</div>`;
+          cafeTotals.forEach(it => {
+            html += `<div class="list-item" style="cursor:default;">
+              <div class="list-item-info"><div class="list-item-name">${it.name}</div></div>
+              <div style="font-weight:800;color:var(--pink);">${it.qty} ${it.unit}</div>
+            </div>`;
+          });
+          html += `</div>`;
+        }
 
         // Daifuku by flavour
         if (Object.keys(flavourTotals).length) {
@@ -1626,7 +1691,7 @@ async function renderProdOrder() {
             <div class="list-item-name">📅 Minggu ${l.week_start}</div>
             <div style="font-size:0.7rem;color:var(--muted);">${changedDate}</div>
           </div>
-          <div style="font-size:0.76rem;color:var(--muted);">👤 ${l.changed_by_name || '—'} • 🍡 ${totalD}pcs • 📦 ${totalB}pack</div>
+          <div style="font-size:0.76rem;color:var(--muted);">👤 ${l.changed_by_name || '—'} • 🍡 ${totalD}pcs • 📦 ${totalB}pack${CAFE_ITEMS.map(it => { const q = Object.values(snap.cafeItems?.[it.id] || {}).reduce((s, n) => s + (n || 0), 0); return q ? ` • ${it.icon} ${q} ${it.unit}` : ''; }).join('')}</div>
         </div>`;
       });
       html += `</div>`;
@@ -1768,6 +1833,9 @@ async function copyFromDate() {
   if (!window._currentBoothOrder.bitesTotal) window._currentBoothOrder.bitesTotal = {};
   const bqty = sourceOrder.bitesTotal?.[dayKey] ?? 40;
   if (!window._currentBoothOrder.offDays?.[targetDay]) window._currentBoothOrder.bitesTotal[targetDay] = bqty;
+  if (showCafeItems(window._currentBoothId) && !window._currentBoothOrder.offDays?.[targetDay]) {
+    CAFE_ITEMS.forEach(it => setCafeQty(it.id, targetDay, cafeQty(sourceOrder, it.id, dayKey)));
+  }
   showToast('Order berjaya di-copy ke hari ini!', 'success');
   closeModal();
   renderProdOrder();
